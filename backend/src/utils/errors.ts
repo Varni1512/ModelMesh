@@ -1,0 +1,105 @@
+export interface ValidationIssueDetail {
+  path: string;
+  message: string;
+}
+
+export class AppError extends Error {
+  public readonly statusCode: number;
+  public readonly code: string;
+  public readonly isOperational: boolean;
+  public readonly details?: ValidationIssueDetail[];
+
+  constructor(
+    message: string,
+    statusCode: number,
+    code: string,
+    isOperational = true,
+    details?: ValidationIssueDetail[]
+  ) {
+    super(message);
+    this.name = new.target.name;
+    this.statusCode = statusCode;
+    this.code = code;
+    this.isOperational = isOperational;
+    this.details = details;
+    Error.captureStackTrace?.(this, new.target);
+  }
+}
+
+export class ValidationError extends AppError {
+  constructor(message: string, details?: ValidationIssueDetail[]) {
+    super(message, 400, "VALIDATION_ERROR", true, details);
+  }
+}
+
+export class UnsupportedProviderError extends AppError {
+  constructor(provider: string) {
+    super(
+      `Unsupported or unavailable provider: '${provider}'.`,
+      400,
+      "UNSUPPORTED_PROVIDER"
+    );
+  }
+}
+
+export class ProviderConfigurationError extends AppError {
+  constructor(message: string) {
+    super(message, 500, "PROVIDER_CONFIGURATION_ERROR");
+  }
+}
+
+export class ProviderAuthenticationError extends AppError {
+  constructor(provider: string) {
+    super(
+      `Authentication failed with provider '${provider}'.`,
+      502,
+      "PROVIDER_AUTH_ERROR"
+    );
+  }
+}
+
+export class ProviderRateLimitError extends AppError {
+  constructor(provider: string) {
+    super(
+      `Rate limit exceeded for provider '${provider}'. Please retry later.`,
+      429,
+      "PROVIDER_RATE_LIMIT"
+    );
+  }
+}
+
+export class ProviderTimeoutError extends AppError {
+  constructor(provider: string) {
+    super(
+      `Request to provider '${provider}' timed out.`,
+      504,
+      "PROVIDER_TIMEOUT"
+    );
+  }
+}
+
+export class ProviderBadRequestError extends AppError {
+  constructor(provider: string, message?: string) {
+    super(
+      message || `Provider '${provider}' rejected the request.`,
+      400,
+      "PROVIDER_BAD_REQUEST"
+    );
+  }
+}
+
+export class ProviderServiceError extends AppError {
+  constructor(provider: string) {
+    super(
+      `Provider '${provider}' encountered an upstream service error.`,
+      502,
+      "PROVIDER_SERVICE_ERROR"
+    );
+  }
+}
+
+export class NotFoundError extends AppError {
+  constructor(message = "Resource not found.") {
+    super(message, 404, "NOT_FOUND");
+  }
+}

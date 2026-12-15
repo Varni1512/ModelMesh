@@ -1,0 +1,45 @@
+export type ProviderId = "groq" | "openai" | "gemini";
+
+export type ChatRole = "system" | "user" | "assistant";
+
+export interface ChatMessage {
+  role: ChatRole;
+  content: string;
+}
+
+export interface ChatCompletionRequest {
+  provider: string;
+  model?: string;
+  messages: ChatMessage[];
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+}
+
+export interface ProviderCompletionRequest {
+  model?: string;
+  messages: ChatMessage[];
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface ChatCompletionResponse {
+  provider: ProviderId;
+  model: string;
+  content: string;
+  usage: TokenUsage;
+  latencyMs: number;
+}
+
+export interface GroqProviderConfig {
+  apiKey: string;
+  defaultModel: string;
+  timeoutMs: number;
+}

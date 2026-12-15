@@ -1,0 +1,141 @@
+import Groq, {
+  APIConnectionError,
+  APIConnectionTimeoutError,
+  APIError,
+  AuthenticationError,
+  BadRequestError,
+  RateLimitError,
+} from "groq-sdk";
+import type {
+  ChatCompletionResponse,
+  GroqProviderConfig,
+  ProviderCompletionRequest,
+  ProviderId,
+} from "../../../types/llm.types.js";
+import {
+  ProviderAuthenticationError,
+  ProviderBadRequestError,
+  ProviderRateLimitError,
+  ProviderServiceError,
+  ProviderTimeoutError,
+} from "../../../utils/errors.js";
+import type { LLMProvider } from "../interfaces/llm-provider.interface.js";
+
+export interface GroqClientLike {
+  chat: {
+    completions: {
+      create: Groq["chat"]["completions"]["create"];
+    };
+  };
+}
+
+/**
+ * Adapter for Groq's Chat Completions API.
+ * Normalizes Groq SDK requests, responses, and errors into ModelMesh's common format.
+ */
+export class GroqAdapter implements LLMProvider {
+  public readonly providerId: ProviderId = "groq";
+  private readonly client: GroqClientLike;
+  private readonly defaultModel: string;
+  private readonly timeoutMs: number;
+
+  constructor(config: GroqProviderConfig, client?: GroqClientLike) {
+    this.defaultModel = config.defaultModel;
+    this.timeoutMs = config.timeoutMs;
+    this.client =
+      client ??
+      new Groq({
+        apiKey: config.apiKey,
+        timeout: config.timeoutMs,
+      });
+  }
+
+  public getDefaultModel(): string {
+    return this.defaultModel;
+  }
+
+  public async generateCompletion(
+    request: ProviderCompletionRequest
+  ): Promise<ChatCompletionResponse> {
+    const resolvedModel =
+      !request.model || request.model === "default"
+        ? this.defaultModel
+        : request.model;
+
+    const timeoutMs = request.timeoutMs ?? this.timeoutMs;
+    const startTime = performance.now();
+
+    try {
+      const response = await this.client.chat.completions.create(
+        {
+          model: resolvedModel,
+          messages: request.messages.map((msg) => ({
+            role: msg.role,
+            content: msg.content,
+          })),
+          ...(request.temperature !== undefined
+            ? { temperature: request.temperature }
+            : {}),
+          ...(request.maxTokens !== undefined
+            ? { max_tokens: request.maxTokens }
+            : {}),
+        },
+        {
+          timeout: timeoutMs,
+        }
+      );
+
+      const latencyMs = Math.max(0, Math.round(performance.now() - startTime));
+      const content = response.choices[0]?.message?.content ?? "";
+      const promptTokens = response.usage?.prompt_tokens ?? 0;
+      const completionTokens = response.usage?.completion_tokens ?? 0;
+      const totalTokens =
+        response.usage?.total_tokens ?? promptTokens + completionTokens;
+
+      return {
+        provider: this.providerId,
+        model: response.model || resolvedModel,
+        content,
+        usage: {
+          promptTokens,
+          completionTokens,
+          totalTokens,
+        },
+        latencyMs,
+      };
+    } catch (error) {
+      throw this.mapProviderError(error);
+    }
+  }
+
+  private mapProviderError(error: unknown): Error {
+    if (error instanceof AuthenticationError) {
+      return new ProviderAuthenticationError(this.providerId);
+    }
+
+    if (error instanceof RateLimitError) {
+      return new ProviderRateLimitError(this.providerId);
+    }
+
+    if (error instanceof APIConnectionTimeoutError) {
+      return new ProviderTimeoutError(this.providerId);
+    }
+
+    if (error instanceof BadRequestError) {
+      return new ProviderBadRequestError(
+        this.providerId,
+        "Groq rejected the completion request parameters."
+      );
+    }
+
+    if (error instanceof APIConnectionError || error instanceof APIError) {
+      return new ProviderServiceError(this.providerId);
+    }
+
+    if (error instanceof Error && error.name === "AbortError") {
+      return new ProviderTimeoutError(this.providerId);
+    }
+
+    return new ProviderServiceError(this.providerId);
+  }
+}
