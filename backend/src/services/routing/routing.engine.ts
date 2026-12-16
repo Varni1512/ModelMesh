@@ -1,0 +1,322 @@
+import {
+  NoEligibleModelError,
+  UnsupportedModelError,
+  UnsupportedProviderError,
+} from "../../utils/errors.js";
+import type { ProviderRegistry } from "../providers/provider-registry.js";
+import { CostEstimator } from "./cost-estimator.js";
+import {
+  InMemoryLatencyTracker,
+  type LatencyTracker,
+} from "./latency-tracker.js";
+import { createDefaultModelCatalog, ModelCatalog } from "./model.catalog.js";
+import {
+  InMemoryProviderHealthTracker,
+  type ProviderHealthTracker,
+} from "./provider-health.js";
+import type { RouterInterface } from "./router.interface.js";
+import { selectCandidateByStrategy } from "./routing.strategies.js";
+import type {
+  EvaluatedCandidate,
+  ModelCatalogEntry,
+  RoutingConfig,
+  RoutingDecision,
+  RoutingRequest,
+} from "./routing.types.js";
+
+export interface RoutingEngineDependencies {
+  providerRegistry: ProviderRegistry;
+  modelCatalog?: ModelCatalog;
+  costEstimator?: CostEstimator;
+  latencyTracker?: LatencyTracker;
+  healthTracker?: ProviderHealthTracker;
+}
+
+/**
+ * Evaluates eligible models and selects the optimal provider/model
+ * based on the configured routing strategy and hard constraints.
+ */
+export class RoutingEngine implements RouterInterface {
+  private readonly providerRegistry: ProviderRegistry;
+  private readonly modelCatalog: ModelCatalog;
+  private readonly costEstimator: CostEstimator;
+  private readonly latencyTracker: LatencyTracker;
+  private readonly healthTracker: ProviderHealthTracker;
+
+  constructor(deps: RoutingEngineDependencies) {
+    this.providerRegistry = deps.providerRegistry;
+    this.modelCatalog = deps.modelCatalog ?? createDefaultModelCatalog();
+    this.costEstimator = deps.costEstimator ?? new CostEstimator();
+    this.latencyTracker = deps.latencyTracker ?? new InMemoryLatencyTracker();
+    this.healthTracker =
+      deps.healthTracker ?? new InMemoryProviderHealthTracker();
+  }
+
+  public selectRoute(request: RoutingRequest): RoutingDecision {
+    const { routingConfig } = request;
+    if (routingConfig.strategy === "explicit") {
+      return this.selectExplicitRoute(request);
+    }
+
+    return this.selectAutomaticRoute(request);
+  }
+
+  private selectExplicitRoute(request: RoutingRequest): RoutingDecision {
+    const { provider: providerId, model: requestedModel, routingConfig } =
+      request;
+
+    if (providerId === "auto") {
+      throw new UnsupportedProviderError("auto");
+    }
+
+    if (!this.providerRegistry.has(providerId)) {
+      throw new UnsupportedProviderError(providerId);
+    }
+
+    const providerInstance = this.providerRegistry.get(providerId);
+    const isDefaultAlias =
+      !requestedModel ||
+      requestedModel === "default" ||
+      requestedModel === "auto";
+    const resolvedModelId = isDefaultAlias
+      ? providerInstance.getDefaultModel()
+      : requestedModel;
+
+    let entry = this.modelCatalog.findModel(providerId, resolvedModelId);
+
+    if (!entry) {
+      if (!isDefaultAlias) {
+        throw new UnsupportedModelError(providerId, resolvedModelId);
+      }
+
+      // Allow configured default models or test mocks that are not statically cataloged
+      entry = {
+        providerId: providerInstance.providerId,
+        modelId: resolvedModelId,
+        displayName: resolvedModelId,
+        inputPricePerMillionTokens: 0,
+        outputPricePerMillionTokens: 0,
+        maxContextWindow: 131_072,
+        maxOutputTokens: 32_768,
+        capabilities: ["text"],
+        operational: true,
+        initialLatencyEstimateMs: 500,
+      };
+    }
+
+    if (!entry.operational) {
+      throw new UnsupportedModelError(providerId, resolvedModelId);
+    }
+
+    const evaluated = this.evaluateCandidate(entry, request, 0);
+    const rejectionReason = this.getConstraintRejectionReason(
+      evaluated,
+      request,
+      routingConfig
+    );
+
+    if (rejectionReason) {
+      throw new NoEligibleModelError(
+        `Explicit model '${resolvedModelId}' on provider '${providerId}' is ineligible: ${rejectionReason}`
+      );
+    }
+
+    return {
+      provider: entry.providerId,
+      model: entry.modelId,
+      strategy: "explicit",
+      estimatedCost: evaluated.estimatedCost,
+      selectionReason: "Explicit provider and model selection",
+      candidateCount: 1,
+    };
+  }
+
+  private selectAutomaticRoute(request: RoutingRequest): RoutingDecision {
+    const { provider: requestedProvider, model: requestedModel, routingConfig } =
+      request;
+
+    if (
+      requestedProvider !== "auto" &&
+      !this.providerRegistry.has(requestedProvider)
+    ) {
+      throw new UnsupportedProviderError(requestedProvider);
+    }
+
+    const allOperational = this.modelCatalog.listOperational();
+    const scopedModels = allOperational.filter((entry) => {
+      if (!this.providerRegistry.has(entry.providerId)) {
+        return false;
+      }
+      if (
+        requestedProvider !== "auto" &&
+        entry.providerId !== requestedProvider
+      ) {
+        return false;
+      }
+      if (
+        requestedModel &&
+        requestedModel !== "auto" &&
+        requestedModel !== "default" &&
+        entry.modelId !== requestedModel
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    if (scopedModels.length === 0) {
+      if (
+        requestedProvider !== "auto" &&
+        requestedModel &&
+        requestedModel !== "auto" &&
+        requestedModel !== "default"
+      ) {
+        throw new UnsupportedModelError(requestedProvider, requestedModel);
+      }
+      throw new NoEligibleModelError(
+        "No operational models are currently available for routing."
+      );
+    }
+
+    const priorityList = this.buildPriorityList(routingConfig);
+    const eligible: EvaluatedCandidate[] = [];
+
+    for (const entry of scopedModels) {
+      const priorityIndex = this.getPriorityIndex(
+        entry.providerId,
+        priorityList
+      );
+      const evaluated = this.evaluateCandidate(entry, request, priorityIndex);
+      const rejection = this.getConstraintRejectionReason(
+        evaluated,
+        request,
+        routingConfig
+      );
+
+      if (!rejection) {
+        eligible.push(evaluated);
+      }
+    }
+
+    if (eligible.length === 0) {
+      throw new NoEligibleModelError(
+        "No eligible provider or model satisfies all routing constraints."
+      );
+    }
+
+    const { selected, reason } = selectCandidateByStrategy(
+      routingConfig.strategy,
+      eligible,
+      routingConfig.weights
+    );
+
+    return {
+      provider: selected.model.providerId,
+      model: selected.model.modelId,
+      strategy: routingConfig.strategy,
+      estimatedCost: selected.estimatedCost,
+      selectionReason: reason,
+      candidateCount: eligible.length,
+    };
+  }
+
+  private buildPriorityList(routingConfig: RoutingConfig): string[] {
+    const list: string[] = [];
+    if (routingConfig.preferredProvider) {
+      list.push(routingConfig.preferredProvider);
+    }
+    if (routingConfig.providerPriority) {
+      for (const p of routingConfig.providerPriority) {
+        if (!list.includes(p)) {
+          list.push(p);
+        }
+      }
+    }
+    return list;
+  }
+
+  private getPriorityIndex(providerId: string, priorityList: string[]): number {
+    const idx = priorityList.indexOf(providerId);
+    return idx === -1 ? priorityList.length : idx;
+  }
+
+  private evaluateCandidate(
+    model: ModelCatalogEntry,
+    request: RoutingRequest,
+    priorityIndex: number
+  ): EvaluatedCandidate {
+    const estimatedCost = this.costEstimator.estimateCost(
+      model,
+      request.messages,
+      request.maxTokens
+    );
+
+    const latencyInfo = this.latencyTracker.getEffectiveLatency(
+      model.providerId,
+      model.modelId,
+      model.initialLatencyEstimateMs
+    );
+
+    const health = this.healthTracker.getHealthStatus(model.providerId);
+
+    return {
+      model,
+      estimatedCost,
+      effectiveLatencyMs: latencyInfo.latencyMs,
+      hasObservedLatency: latencyInfo.observed,
+      availabilityScore: health.availabilityScore,
+      hasObservedHealth: health.hasObservations,
+      priorityIndex,
+    };
+  }
+
+  private getConstraintRejectionReason(
+    candidate: EvaluatedCandidate,
+    request: RoutingRequest,
+    config: RoutingConfig
+  ): string | undefined {
+    const { model, estimatedCost, effectiveLatencyMs } = candidate;
+
+    if (!this.healthTracker.isEligible(model.providerId)) {
+      return `provider '${model.providerId}' is currently in health cooldown`;
+    }
+
+    if (config.requiredCapabilities && config.requiredCapabilities.length > 0) {
+      const missing = config.requiredCapabilities.filter(
+        (cap) => !model.capabilities.includes(cap)
+      );
+      if (missing.length > 0) {
+        return `missing required capabilities: ${missing.join(", ")}`;
+      }
+    }
+
+    const totalEstimatedTokens =
+      estimatedCost.estimatedInputTokens + estimatedCost.estimatedOutputTokens;
+    if (totalEstimatedTokens > model.maxContextWindow) {
+      return `estimated token count (${totalEstimatedTokens}) exceeds context window (${model.maxContextWindow})`;
+    }
+
+    if (
+      request.maxTokens !== undefined &&
+      request.maxTokens > model.maxOutputTokens
+    ) {
+      return `requested maxTokens (${request.maxTokens}) exceeds model limit (${model.maxOutputTokens})`;
+    }
+
+    if (
+      config.maxEstimatedCost !== undefined &&
+      estimatedCost.amount > config.maxEstimatedCost
+    ) {
+      return `estimated cost (${estimatedCost.amount}) exceeds maxEstimatedCost (${config.maxEstimatedCost})`;
+    }
+
+    if (
+      config.maxLatencyMs !== undefined &&
+      effectiveLatencyMs > config.maxLatencyMs
+    ) {
+      return `effective latency (${effectiveLatencyMs}ms) exceeds maxLatencyMs (${config.maxLatencyMs}ms)`;
+    }
+
+    return undefined;
+  }
+}

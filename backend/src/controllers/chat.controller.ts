@@ -7,6 +7,57 @@ const MAX_MESSAGES = 50;
 const MAX_MESSAGE_CONTENT_LENGTH = 32_000;
 const MAX_TOTAL_CONTENT_LENGTH = 100_000;
 
+const routingStrategySchema = z.enum([
+  "cost_optimized",
+  "latency_optimized",
+  "availability_optimized",
+  "balanced",
+  "explicit",
+]);
+
+const modelCapabilitySchema = z.enum([
+  "text",
+  "streaming",
+  "structured_output",
+  "tool_calling",
+  "vision",
+]);
+
+const strategyWeightsSchema = z
+  .object({
+    cost: z.number().min(0).max(1).optional(),
+    latency: z.number().min(0).max(1).optional(),
+    availability: z.number().min(0).max(1).optional(),
+  })
+  .refine(
+    (w) => (w.cost ?? 0) + (w.latency ?? 0) + (w.availability ?? 0) > 0,
+    {
+      message: "At least one routing weight must be greater than 0.",
+    }
+  );
+
+const routingOptionsSchema = z.object({
+  strategy: routingStrategySchema.optional(),
+  preferredProvider: z.string().trim().min(1).max(50).optional(),
+  preferredModel: z.string().trim().min(1).max(128).optional(),
+  maxEstimatedCost: z
+    .number()
+    .min(0, "maxEstimatedCost must be non-negative.")
+    .optional(),
+  maxLatencyMs: z
+    .number()
+    .positive("maxLatencyMs must be positive.")
+    .max(120_000, "maxLatencyMs cannot exceed 120000ms.")
+    .optional(),
+  fallbackEligible: z.boolean().optional(),
+  providerPriority: z
+    .array(z.string().trim().min(1).max(50))
+    .max(20)
+    .optional(),
+  requiredCapabilities: z.array(modelCapabilitySchema).max(5).optional(),
+  weights: strategyWeightsSchema.optional(),
+});
+
 const chatMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant"]),
   content: z
@@ -48,6 +99,8 @@ export const chatCompletionRequestSchema = z
       .min(1, "maxTokens must be at least 1.")
       .max(32_768, "maxTokens cannot exceed 32768.")
       .optional(),
+    routingStrategy: routingStrategySchema.optional(),
+    routing: routingOptionsSchema.optional(),
   })
   .refine(
     (data) => {

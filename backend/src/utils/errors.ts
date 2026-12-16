@@ -42,6 +42,22 @@ export class UnsupportedProviderError extends AppError {
   }
 }
 
+export class UnsupportedModelError extends AppError {
+  constructor(provider: string, model: string) {
+    super(
+      `Unsupported or non-operational model '${model}' for provider '${provider}'.`,
+      400,
+      "UNSUPPORTED_MODEL"
+    );
+  }
+}
+
+export class NoEligibleModelError extends AppError {
+  constructor(message = "No eligible provider or model satisfies the routing constraints.") {
+    super(message, 422, "NO_ELIGIBLE_MODEL");
+  }
+}
+
 export class ProviderConfigurationError extends AppError {
   constructor(message: string) {
     super(message, 500, "PROVIDER_CONFIGURATION_ERROR");

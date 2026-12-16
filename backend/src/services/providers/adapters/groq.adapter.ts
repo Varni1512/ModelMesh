@@ -4,6 +4,7 @@ import Groq, {
   APIError,
   AuthenticationError,
   BadRequestError,
+  NotFoundError,
   RateLimitError,
 } from "groq-sdk";
 import type {
@@ -125,6 +126,13 @@ export class GroqAdapter implements LLMProvider {
       return new ProviderBadRequestError(
         this.providerId,
         "Groq rejected the completion request parameters."
+      );
+    }
+
+    if (error instanceof NotFoundError) {
+      return new ProviderBadRequestError(
+        this.providerId,
+        "Requested model was not found or is not accessible on Groq."
       );
     }
 

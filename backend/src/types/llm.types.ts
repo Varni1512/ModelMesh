@@ -1,3 +1,9 @@
+import type {
+  RoutingConfig,
+  RoutingMetadata,
+  RoutingStrategy,
+} from "../services/routing/routing.types.js";
+
 export type ProviderId = "groq" | "openai" | "gemini";
 
 export type ChatRole = "system" | "user" | "assistant";
@@ -14,6 +20,8 @@ export interface ChatCompletionRequest {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  routingStrategy?: RoutingStrategy;
+  routing?: Partial<RoutingConfig>;
 }
 
 export interface ProviderCompletionRequest {
@@ -36,6 +44,7 @@ export interface ChatCompletionResponse {
   content: string;
   usage: TokenUsage;
   latencyMs: number;
+  routing?: RoutingMetadata;
 }
 
 export interface GroqProviderConfig {

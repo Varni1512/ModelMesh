@@ -1,10 +1,11 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { ChatService } from "../src/services/chat.service.js";
 import type { LLMProvider } from "../src/services/providers/interfaces/llm-provider.interface.js";
 import { ProviderRegistry } from "../src/services/providers/provider-registry.js";
+import { InMemoryProviderHealthTracker } from "../src/services/routing/provider-health.js";
 import {
   ProviderAuthenticationError,
   ProviderConfigurationError,
@@ -17,9 +18,10 @@ describe("Chat API & Health Endpoints", () => {
   let server: Server;
   let baseUrl: string;
   const mockGenerateCompletion = vi.fn();
+  let registry: ProviderRegistry;
 
   beforeAll(async () => {
-    const registry = new ProviderRegistry();
+    registry = new ProviderRegistry();
     const mockGroqProvider: LLMProvider = {
       providerId: "groq",
       getDefaultModel: () => "llama-3.3-70b-versatile",
@@ -27,7 +29,10 @@ describe("Chat API & Health Endpoints", () => {
     };
 
     registry.register(mockGroqProvider);
-    const chatService = new ChatService(registry);
+    const healthTracker = new InMemoryProviderHealthTracker({
+      consecutiveFailureThreshold: 100,
+    });
+    const chatService = new ChatService(registry, { healthTracker });
     const app = createApp({ chatService });
 
     await new Promise<void>((resolve) => {
@@ -37,6 +42,10 @@ describe("Chat API & Health Endpoints", () => {
         resolve();
       });
     });
+  });
+
+  beforeEach(() => {
+    mockGenerateCompletion.mockReset();
   });
 
   afterAll(async () => {
@@ -110,6 +119,16 @@ describe("Chat API & Health Endpoints", () => {
           totalTokens: 145,
         },
         latencyMs: 310,
+        routing: {
+          provider: "groq",
+          model: "llama-3.3-70b-versatile",
+          strategy: "explicit",
+          estimatedCost: {
+            amount: expect.any(Number),
+            currency: "USD",
+          },
+          selectionReason: "Explicit provider and model selection",
+        },
       },
     });
   });
@@ -224,4 +243,71 @@ describe("Chat API & Health Endpoints", () => {
       expect(body).not.toHaveProperty("stack");
     }
   );
+
+  it("supports automatic routing via POST /api/v1/chat/completions", async () => {
+    mockGenerateCompletion.mockResolvedValueOnce({
+      provider: "groq",
+      model: "openai/gpt-oss-20b",
+      content: "Cost-optimized response.",
+      usage: { promptTokens: 10, completionTokens: 20, totalTokens: 30 },
+      latencyMs: 140,
+    });
+
+    const res = await fetch(`${baseUrl}/api/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "auto",
+        model: "auto",
+        routingStrategy: "cost_optimized",
+        messages: [{ role: "user", content: "Explain distributed systems." }],
+        maxTokens: 200,
+      }),
+    });
+
+    const body = (await res.json()) as {
+      success: boolean;
+      data: {
+        routing: {
+          provider: string;
+          model: string;
+          strategy: string;
+          estimatedCost: { amount: number; currency: string };
+          selectionReason: string;
+        };
+      };
+    };
+
+    expect(res.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.data.routing.provider).toBe("groq");
+    expect(body.data.routing.model).toBe("openai/gpt-oss-20b");
+    expect(body.data.routing.strategy).toBe("cost_optimized");
+    expect(body.data.routing.estimatedCost.currency).toBe("USD");
+  });
+
+  it("returns 400 VALIDATION_ERROR for invalid routing configuration", async () => {
+    const res = await fetch(`${baseUrl}/api/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "auto",
+        routingStrategy: "invalid_strategy",
+        routing: {
+          maxEstimatedCost: -1,
+          weights: { cost: 0, latency: 0, availability: 0 },
+        },
+        messages: [{ role: "user", content: "Hello" }],
+      }),
+    });
+
+    const body = (await res.json()) as {
+      success: boolean;
+      error: { code: string };
+    };
+
+    expect(res.status).toBe(400);
+    expect(body.success).toBe(false);
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+  });
 });

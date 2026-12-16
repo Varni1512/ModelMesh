@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ChatService } from "../src/services/chat.service.js";
 import type { LLMProvider } from "../src/services/providers/interfaces/llm-provider.interface.js";
 import { ProviderRegistry } from "../src/services/providers/provider-registry.js";
+import { InMemoryLatencyTracker } from "../src/services/routing/latency-tracker.js";
+import { InMemoryProviderHealthTracker } from "../src/services/routing/provider-health.js";
 import { UnsupportedProviderError } from "../src/utils/errors.js";
 
 describe("ChatService", () => {
@@ -37,13 +39,20 @@ describe("ChatService", () => {
     });
 
     expect(generateCompletion).toHaveBeenCalledWith({
-      model: "default",
+      model: "llama-3.3-70b-versatile",
       messages: [{ role: "user", content: "Hello" }],
       temperature: 0.5,
       maxTokens: 200,
       timeoutMs: undefined,
     });
     expect(response.content).toBe("Hello from mock provider");
+    expect(response.routing).toEqual(
+      expect.objectContaining({
+        provider: "groq",
+        model: "llama-3.3-70b-versatile",
+        strategy: "explicit",
+      })
+    );
   });
 
   it("throws UnsupportedProviderError when provider is not registered", async () => {
@@ -56,5 +65,65 @@ describe("ChatService", () => {
         messages: [{ role: "user", content: "Hello" }],
       })
     ).rejects.toThrow(UnsupportedProviderError);
+  });
+
+  it("routes automatic requests and records health and latency observations", async () => {
+    const registry = new ProviderRegistry();
+    const generateCompletion = vi.fn(async () => ({
+      provider: "groq" as const,
+      model: "openai/gpt-oss-20b",
+      content: "Auto-routed response",
+      usage: { promptTokens: 8, completionTokens: 12, totalTokens: 20 },
+      latencyMs: 120,
+    }));
+
+    registry.register({
+      providerId: "groq",
+      getDefaultModel: () => "openai/gpt-oss-120b",
+      generateCompletion,
+    });
+
+    const latencyTracker = new InMemoryLatencyTracker();
+    const healthTracker = new InMemoryProviderHealthTracker();
+    const chatService = new ChatService(registry, {
+      latencyTracker,
+      healthTracker,
+    });
+
+    const response = await chatService.createCompletion({
+      provider: "auto",
+      model: "auto",
+      routingStrategy: "cost_optimized",
+      messages: [{ role: "user", content: "Hello" }],
+    });
+
+    expect(response.routing?.strategy).toBe("cost_optimized");
+    expect(response.routing?.model).toBe("openai/gpt-oss-20b");
+    expect(latencyTracker.getAverageLatency("groq", "openai/gpt-oss-20b")).toBe(
+      120
+    );
+    expect(healthTracker.getHealthStatus("groq").availabilityScore).toBe(1);
+  });
+
+  it("records provider failure without silently falling back", async () => {
+    const registry = new ProviderRegistry();
+    registry.register({
+      providerId: "groq",
+      getDefaultModel: () => "llama-3.3-70b-versatile",
+      generateCompletion: vi.fn().mockRejectedValue(new Error("Upstream down")),
+    });
+
+    const healthTracker = new InMemoryProviderHealthTracker();
+    const chatService = new ChatService(registry, { healthTracker });
+
+    await expect(
+      chatService.createCompletion({
+        provider: "groq",
+        model: "default",
+        messages: [{ role: "user", content: "Hello" }],
+      })
+    ).rejects.toThrow("Upstream down");
+
+    expect(healthTracker.getHealthStatus("groq").consecutiveFailures).toBe(1);
   });
 });
