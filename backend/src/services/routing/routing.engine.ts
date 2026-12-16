@@ -15,7 +15,7 @@ import {
   type ProviderHealthTracker,
 } from "./provider-health.js";
 import type { RouterInterface } from "./router.interface.js";
-import { selectCandidateByStrategy } from "./routing.strategies.js";
+import { rankCandidatesByStrategy } from "./routing.strategies.js";
 import type {
   EvaluatedCandidate,
   ModelCatalogEntry,
@@ -53,12 +53,35 @@ export class RoutingEngine implements RouterInterface {
   }
 
   public selectRoute(request: RoutingRequest): RoutingDecision {
+    return this.selectRankedCandidates(request)[0];
+  }
+
+  public selectRankedCandidates(request: RoutingRequest): RoutingDecision[] {
     const { routingConfig } = request;
     if (routingConfig.strategy === "explicit") {
-      return this.selectExplicitRoute(request);
+      const explicitDecision = this.selectExplicitRoute(request);
+      if (routingConfig.fallbackEligible === true) {
+        const alternatives = this.selectAutomaticRankedRoutes({
+          ...request,
+          provider: "auto",
+          model: "auto",
+          routingConfig: {
+            ...routingConfig,
+            strategy: "balanced",
+          },
+        }).filter(
+          (candidate) =>
+            !(
+              candidate.provider === explicitDecision.provider &&
+              candidate.model === explicitDecision.model
+            )
+        );
+        return [explicitDecision, ...alternatives];
+      }
+      return [explicitDecision];
     }
 
-    return this.selectAutomaticRoute(request);
+    return this.selectAutomaticRankedRoutes(request);
   }
 
   private selectExplicitRoute(request: RoutingRequest): RoutingDecision {
@@ -131,7 +154,9 @@ export class RoutingEngine implements RouterInterface {
     };
   }
 
-  private selectAutomaticRoute(request: RoutingRequest): RoutingDecision {
+  private selectAutomaticRankedRoutes(
+    request: RoutingRequest
+  ): RoutingDecision[] {
     const { provider: requestedProvider, model: requestedModel, routingConfig } =
       request;
 
@@ -204,20 +229,20 @@ export class RoutingEngine implements RouterInterface {
       );
     }
 
-    const { selected, reason } = selectCandidateByStrategy(
+    const { ranked, reason } = rankCandidatesByStrategy(
       routingConfig.strategy,
       eligible,
       routingConfig.weights
     );
 
-    return {
-      provider: selected.model.providerId,
-      model: selected.model.modelId,
+    return ranked.map((candidate) => ({
+      provider: candidate.model.providerId,
+      model: candidate.model.modelId,
       strategy: routingConfig.strategy,
-      estimatedCost: selected.estimatedCost,
+      estimatedCost: candidate.estimatedCost,
       selectionReason: reason,
       candidateCount: eligible.length,
-    };
+    }));
   }
 
   private buildPriorityList(routingConfig: RoutingConfig): string[] {

@@ -15,6 +15,11 @@ export interface StrategySelectionResult {
   reason: string;
 }
 
+export interface StrategyRankingResult {
+  ranked: EvaluatedCandidate[];
+  reason: string;
+}
+
 function normalizeWeights(
   weights?: Partial<StrategyWeights>
 ): StrategyWeights {
@@ -59,13 +64,29 @@ export function selectCandidateByStrategy(
   candidates: readonly EvaluatedCandidate[],
   weights?: Partial<StrategyWeights>
 ): StrategySelectionResult {
+  const { ranked, reason } = rankCandidatesByStrategy(
+    strategy,
+    candidates,
+    weights
+  );
+  return {
+    selected: ranked[0],
+    reason,
+  };
+}
+
+export function rankCandidatesByStrategy(
+  strategy: RoutingStrategy,
+  candidates: readonly EvaluatedCandidate[],
+  weights?: Partial<StrategyWeights>
+): StrategyRankingResult {
   if (candidates.length === 0) {
     throw new Error("Cannot select from an empty candidate list.");
   }
 
   if (strategy === "explicit") {
     return {
-      selected: candidates[0],
+      ranked: [...candidates],
       reason: "Explicit provider and model selection",
     };
   }
@@ -85,7 +106,7 @@ export function selectCandidateByStrategy(
     });
 
     return {
-      selected: sorted[0],
+      ranked: sorted,
       reason: "Lowest estimated cost among eligible candidates",
     };
   }
@@ -105,7 +126,7 @@ export function selectCandidateByStrategy(
     });
 
     return {
-      selected: sorted[0],
+      ranked: sorted,
       reason: sorted[0].hasObservedLatency
         ? "Lowest observed average latency among eligible candidates"
         : "Lowest initial latency estimate among eligible candidates",
@@ -127,7 +148,7 @@ export function selectCandidateByStrategy(
     });
 
     return {
-      selected: sorted[0],
+      ranked: sorted,
       reason: "Highest provider availability score among eligible candidates",
     };
   }
@@ -170,7 +191,7 @@ export function selectCandidateByStrategy(
   });
 
   return {
-    selected: scored[0].candidate,
+    ranked: scored.map((entry) => entry.candidate),
     reason: "Best balanced score across cost, latency, and provider availability",
   };
 }

@@ -74,6 +74,14 @@ export interface RoutingMetadata {
     currency: string;
   };
   selectionReason: string;
+  originalProvider?: ProviderId;
+  originalModel?: string;
+  fallbackUsed?: boolean;
+  attemptCount?: number;
+  retryCount?: number;
+  attemptedProviders?: string[];
+  attemptedModels?: string[];
+  totalLatencyMs?: number;
 }
 
 export interface RoutingDecision extends RoutingMetadata {

@@ -5,4 +5,5 @@ import type { RoutingDecision, RoutingRequest } from "./routing.types.js";
  */
 export interface RouterInterface {
   selectRoute(request: RoutingRequest): RoutingDecision;
+  selectRankedCandidates?(request: RoutingRequest): RoutingDecision[];
 }

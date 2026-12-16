@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { NoopExecutionLogger } from "../src/modules/execution/execution.logger.js";
 import { ChatService } from "../src/services/chat.service.js";
 import type { LLMProvider } from "../src/services/providers/interfaces/llm-provider.interface.js";
 import { ProviderRegistry } from "../src/services/providers/provider-registry.js";
@@ -32,7 +33,11 @@ describe("Chat API & Health Endpoints", () => {
     const healthTracker = new InMemoryProviderHealthTracker({
       consecutiveFailureThreshold: 100,
     });
-    const chatService = new ChatService(registry, { healthTracker });
+    const chatService = new ChatService(registry, {
+      healthTracker,
+      executionConfig: { retry: { maxAttemptsPerProvider: 1 } },
+      logger: new NoopExecutionLogger(),
+    });
     const app = createApp({ chatService });
 
     await new Promise<void>((resolve) => {
@@ -119,16 +124,20 @@ describe("Chat API & Health Endpoints", () => {
           totalTokens: 145,
         },
         latencyMs: 310,
-        routing: {
+        routing: expect.objectContaining({
           provider: "groq",
           model: "llama-3.3-70b-versatile",
           strategy: "explicit",
+          fallbackUsed: false,
+          attemptCount: 1,
+          retryCount: 0,
+          attemptedProviders: ["groq"],
           estimatedCost: {
             amount: expect.any(Number),
             currency: "USD",
           },
           selectionReason: "Explicit provider and model selection",
-        },
+        }),
       },
     });
   });

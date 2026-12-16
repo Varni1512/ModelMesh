@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
+import { NoopExecutionLogger } from "../src/modules/execution/execution.logger.js";
 import { ChatService } from "../src/services/chat.service.js";
 import type { LLMProvider } from "../src/services/providers/interfaces/llm-provider.interface.js";
 import { ProviderRegistry } from "../src/services/providers/provider-registry.js";
 import { InMemoryLatencyTracker } from "../src/services/routing/latency-tracker.js";
 import { InMemoryProviderHealthTracker } from "../src/services/routing/provider-health.js";
-import { UnsupportedProviderError } from "../src/utils/errors.js";
+import {
+  ProviderServiceError,
+  UnsupportedProviderError,
+} from "../src/utils/errors.js";
 
 describe("ChatService", () => {
   it("delegates completion generation to the resolved provider", async () => {
@@ -28,7 +32,9 @@ describe("ChatService", () => {
     };
 
     registry.register(mockProvider);
-    const chatService = new ChatService(registry);
+    const chatService = new ChatService(registry, {
+      logger: new NoopExecutionLogger(),
+    });
 
     const response = await chatService.createCompletion({
       provider: "groq",
@@ -38,13 +44,16 @@ describe("ChatService", () => {
       maxTokens: 200,
     });
 
-    expect(generateCompletion).toHaveBeenCalledWith({
-      model: "llama-3.3-70b-versatile",
-      messages: [{ role: "user", content: "Hello" }],
-      temperature: 0.5,
-      maxTokens: 200,
-      timeoutMs: undefined,
-    });
+    expect(generateCompletion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "llama-3.3-70b-versatile",
+        messages: [{ role: "user", content: "Hello" }],
+        temperature: 0.5,
+        maxTokens: 200,
+        timeoutMs: expect.any(Number),
+        signal: expect.any(AbortSignal),
+      })
+    );
     expect(response.content).toBe("Hello from mock provider");
     expect(response.routing).toEqual(
       expect.objectContaining({
@@ -114,7 +123,11 @@ describe("ChatService", () => {
     });
 
     const healthTracker = new InMemoryProviderHealthTracker();
-    const chatService = new ChatService(registry, { healthTracker });
+    const chatService = new ChatService(registry, {
+      healthTracker,
+      executionConfig: { retry: { maxAttemptsPerProvider: 1 } },
+      logger: new NoopExecutionLogger(),
+    });
 
     await expect(
       chatService.createCompletion({
@@ -122,7 +135,7 @@ describe("ChatService", () => {
         model: "default",
         messages: [{ role: "user", content: "Hello" }],
       })
-    ).rejects.toThrow("Upstream down");
+    ).rejects.toThrow(ProviderServiceError);
 
     expect(healthTracker.getHealthStatus("groq").consecutiveFailures).toBe(1);
   });

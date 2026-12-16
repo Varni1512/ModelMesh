@@ -11,6 +11,27 @@ const parsedTimeout = Number(process.env.PROVIDER_TIMEOUT_MS ?? 30000);
 const providerTimeoutMs =
   Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 30000;
 
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parsePositiveNumber(
+  value: string | undefined,
+  fallback: number
+): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseBoolean(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "true" || normalized === "1") return true;
+  if (normalized === "false" || normalized === "0") return false;
+  return fallback;
+}
+
 export const env = {
   port: parsedPort,
   nodeEnv: process.env.NODE_ENV || "development",
@@ -19,4 +40,47 @@ export const env = {
   openaiApiKey: process.env.OPENAI_API_KEY?.trim() || "",
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || "",
   providerTimeoutMs,
+  execution: {
+    maxAttemptsPerProvider: parsePositiveInt(
+      process.env.EXECUTION_MAX_ATTEMPTS_PER_PROVIDER,
+      3
+    ),
+    maxFallbackProviders: parsePositiveInt(
+      process.env.EXECUTION_MAX_FALLBACK_PROVIDERS,
+      2
+    ),
+    initialRetryDelayMs: parsePositiveInt(
+      process.env.EXECUTION_INITIAL_RETRY_DELAY_MS,
+      300
+    ),
+    backoffMultiplier: parsePositiveNumber(
+      process.env.EXECUTION_BACKOFF_MULTIPLIER,
+      2
+    ),
+    maxRetryDelayMs: parsePositiveInt(
+      process.env.EXECUTION_MAX_RETRY_DELAY_MS,
+      3000
+    ),
+    jitterEnabled: parseBoolean(process.env.EXECUTION_JITTER_ENABLED, true),
+    maxExecutionDeadlineMs: parsePositiveInt(
+      process.env.EXECUTION_DEADLINE_MS,
+      15000
+    ),
+    maxRetryAfterMs: parsePositiveInt(
+      process.env.EXECUTION_MAX_RETRY_AFTER_MS,
+      5000
+    ),
+    circuitFailureThreshold: parsePositiveInt(
+      process.env.CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+      3
+    ),
+    circuitOpenDurationMs: parsePositiveInt(
+      process.env.CIRCUIT_BREAKER_OPEN_DURATION_MS,
+      30000
+    ),
+    circuitHalfOpenMaxProbes: parsePositiveInt(
+      process.env.CIRCUIT_BREAKER_HALF_OPEN_PROBES,
+      1
+    ),
+  },
 };

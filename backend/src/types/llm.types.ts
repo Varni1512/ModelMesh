@@ -30,6 +30,7 @@ export interface ProviderCompletionRequest {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface TokenUsage {

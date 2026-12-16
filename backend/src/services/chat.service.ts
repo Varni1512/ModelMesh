@@ -1,3 +1,9 @@
+import {
+  createExecutionConfig,
+  type ExecutionConfigOverrides,
+} from "../modules/execution/execution.config.js";
+import { ExecutionOrchestrator } from "../modules/execution/execution.orchestrator.js";
+import type { ExecutionLogger } from "../modules/execution/execution.types.js";
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
@@ -19,17 +25,20 @@ export interface ChatServiceOptions {
   routingEngine?: RouterInterface;
   latencyTracker?: LatencyTracker;
   healthTracker?: ProviderHealthTracker;
+  executionOrchestrator?: ExecutionOrchestrator;
+  executionConfig?: ExecutionConfigOverrides;
+  logger?: ExecutionLogger;
 }
 
 /**
  * Core chat completion service.
- * Coordinates route selection via RouterInterface, provider execution via LLMProvider,
- * and health/latency observation recording.
+ * Coordinates route selection via RouterInterface and resilient execution via ExecutionOrchestrator.
  */
 export class ChatService {
   private readonly routingEngine: RouterInterface;
   private readonly latencyTracker: LatencyTracker;
   private readonly healthTracker: ProviderHealthTracker;
+  private readonly executionOrchestrator: ExecutionOrchestrator;
 
   constructor(
     private readonly providerRegistry: ProviderRegistry,
@@ -44,6 +53,15 @@ export class ChatService {
         providerRegistry: this.providerRegistry,
         latencyTracker: this.latencyTracker,
         healthTracker: this.healthTracker,
+      });
+    this.executionOrchestrator =
+      options.executionOrchestrator ??
+      new ExecutionOrchestrator({
+        providerRegistry: this.providerRegistry,
+        healthTracker: this.healthTracker,
+        latencyTracker: this.latencyTracker,
+        config: createExecutionConfig(options.executionConfig),
+        logger: options.logger,
       });
   }
 
@@ -60,48 +78,21 @@ export class ChatService {
       strategy,
     };
 
-    const decision = this.routingEngine.selectRoute({
+    const routingRequest = {
       provider: request.provider,
       model: request.model,
       messages: request.messages,
       maxTokens: request.maxTokens,
       routingConfig,
+    };
+
+    const candidates = this.routingEngine.selectRankedCandidates
+      ? this.routingEngine.selectRankedCandidates(routingRequest)
+      : [this.routingEngine.selectRoute(routingRequest)];
+
+    return this.executionOrchestrator.execute({
+      candidates,
+      request,
     });
-
-    const provider = this.providerRegistry.get(decision.provider);
-
-    try {
-      const response = await provider.generateCompletion({
-        model: decision.model,
-        messages: request.messages,
-        temperature: request.temperature,
-        maxTokens: request.maxTokens,
-        timeoutMs: request.timeoutMs,
-      });
-
-      this.healthTracker.recordSuccess(decision.provider);
-      this.latencyTracker.recordLatency(
-        decision.provider,
-        decision.model,
-        response.latencyMs
-      );
-
-      return {
-        ...response,
-        routing: {
-          provider: decision.provider,
-          model: decision.model,
-          strategy: decision.strategy,
-          estimatedCost: {
-            amount: decision.estimatedCost.amount,
-            currency: decision.estimatedCost.currency,
-          },
-          selectionReason: decision.selectionReason,
-        },
-      };
-    } catch (error) {
-      this.healthTracker.recordFailure(decision.provider);
-      throw error;
-    }
   }
 }

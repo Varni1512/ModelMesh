@@ -75,12 +75,15 @@ export class ProviderAuthenticationError extends AppError {
 }
 
 export class ProviderRateLimitError extends AppError {
-  constructor(provider: string) {
+  public readonly retryAfterMs?: number;
+
+  constructor(provider: string, retryAfterMs?: number) {
     super(
       `Rate limit exceeded for provider '${provider}'. Please retry later.`,
       429,
       "PROVIDER_RATE_LIMIT"
     );
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -91,6 +94,14 @@ export class ProviderTimeoutError extends AppError {
       504,
       "PROVIDER_TIMEOUT"
     );
+  }
+}
+
+export class ExecutionDeadlineExceededError extends AppError {
+  constructor(
+    message = "Request execution exceeded the configured deadline."
+  ) {
+    super(message, 504, "EXECUTION_DEADLINE_EXCEEDED");
   }
 }
 

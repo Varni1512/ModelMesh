@@ -1,5 +1,12 @@
+import type {
+  CircuitBreakerInterface,
+  CircuitState,
+} from "../../modules/execution/circuit-breaker.interface.js";
+import { CircuitBreakerRegistry } from "../../modules/execution/circuit-breaker.registry.js";
+
 export interface ProviderHealthSnapshot {
   providerId: string;
+  circuitState: CircuitState;
   isEligible: boolean;
   inCooldown: boolean;
   isProbeEligible: boolean;
@@ -14,60 +21,69 @@ export interface ProviderHealthSnapshot {
 
 export interface ProviderHealthTracker {
   recordSuccess(providerId: string, now?: number): void;
-  recordFailure(providerId: string, now?: number): void;
+  recordFailure(
+    providerId: string,
+    now?: number,
+    countsTowardCircuit?: boolean
+  ): void;
   getHealthStatus(providerId: string, now?: number): ProviderHealthSnapshot;
   isEligible(providerId: string, now?: number): boolean;
+  getCircuitBreaker(): CircuitBreakerInterface;
 }
 
 export interface ProviderHealthOptions {
   windowSize?: number;
   consecutiveFailureThreshold?: number;
   cooldownMs?: number;
+  halfOpenMaxProbes?: number;
   unobservedScore?: number;
+  circuitBreaker?: CircuitBreakerInterface;
 }
 
-interface ProviderHealthRecord {
+interface ProviderOutcomeRecord {
   recentOutcomes: boolean[];
-  consecutiveFailures: number;
   lastSuccessAt?: number;
   lastFailureAt?: number;
-  cooldownUntil?: number;
 }
 
 /**
- * Bounded in-memory provider health tracker with cooldown recovery.
- * Designed behind ProviderHealthTracker interface for future Redis persistence.
+ * Authoritative in-memory provider health tracker backed by CircuitBreaker.
+ * Combines bounded rolling availability metrics with circuit-breaker state.
  */
 export class InMemoryProviderHealthTracker implements ProviderHealthTracker {
-  private readonly records = new Map<string, ProviderHealthRecord>();
+  private readonly records = new Map<string, ProviderOutcomeRecord>();
   private readonly windowSize: number;
-  private readonly consecutiveFailureThreshold: number;
-  private readonly cooldownMs: number;
   private readonly unobservedScore: number;
+  private readonly circuitBreaker: CircuitBreakerInterface;
 
   constructor(options: ProviderHealthOptions = {}) {
     this.windowSize = Math.max(1, options.windowSize ?? 50);
-    this.consecutiveFailureThreshold = Math.max(
-      1,
-      options.consecutiveFailureThreshold ?? 3
-    );
-    this.cooldownMs = Math.max(0, options.cooldownMs ?? 30_000);
     this.unobservedScore = options.unobservedScore ?? 0.75;
+    this.circuitBreaker =
+      options.circuitBreaker ??
+      new CircuitBreakerRegistry({
+        failureThreshold: options.consecutiveFailureThreshold ?? 3,
+        openDurationMs: options.cooldownMs ?? 30_000,
+        halfOpenMaxProbes: options.halfOpenMaxProbes ?? 1,
+      });
   }
 
-  private getOrCreateRecord(providerId: string): ProviderHealthRecord {
+  public getCircuitBreaker(): CircuitBreakerInterface {
+    return this.circuitBreaker;
+  }
+
+  private getOrCreateRecord(providerId: string): ProviderOutcomeRecord {
     let record = this.records.get(providerId);
     if (!record) {
       record = {
         recentOutcomes: [],
-        consecutiveFailures: 0,
       };
       this.records.set(providerId, record);
     }
     return record;
   }
 
-  private pushOutcome(record: ProviderHealthRecord, success: boolean): void {
+  private pushOutcome(record: ProviderOutcomeRecord, success: boolean): void {
     record.recentOutcomes.push(success);
     if (record.recentOutcomes.length > this.windowSize) {
       record.recentOutcomes.shift();
@@ -76,39 +92,46 @@ export class InMemoryProviderHealthTracker implements ProviderHealthTracker {
 
   public recordSuccess(providerId: string, now = Date.now()): void {
     const record = this.getOrCreateRecord(providerId);
-    record.consecutiveFailures = 0;
     record.lastSuccessAt = now;
-    record.cooldownUntil = undefined;
     this.pushOutcome(record, true);
+    this.circuitBreaker.recordSuccess(providerId, now);
   }
 
-  public recordFailure(providerId: string, now = Date.now()): void {
+  public recordFailure(
+    providerId: string,
+    now = Date.now(),
+    countsTowardCircuit = true
+  ): void {
     const record = this.getOrCreateRecord(providerId);
-    record.consecutiveFailures += 1;
     record.lastFailureAt = now;
-    this.pushOutcome(record, false);
-
-    if (record.consecutiveFailures >= this.consecutiveFailureThreshold) {
-      record.cooldownUntil = now + this.cooldownMs;
+    if (countsTowardCircuit) {
+      this.pushOutcome(record, false);
     }
+    this.circuitBreaker.recordFailure(providerId, countsTowardCircuit, now);
   }
 
   public getHealthStatus(
     providerId: string,
     now = Date.now()
   ): ProviderHealthSnapshot {
+    const breakerSnapshot = this.circuitBreaker.getSnapshot(providerId, now);
+    const isEligible = this.circuitBreaker.isAvailable(providerId, now);
+    const inCooldown = breakerSnapshot.state === "OPEN";
+    const isProbeEligible = breakerSnapshot.state === "HALF_OPEN";
+
     const record = this.records.get(providerId);
     if (!record || record.recentOutcomes.length === 0) {
       return {
         providerId,
-        isEligible: true,
-        inCooldown: false,
-        isProbeEligible: false,
+        circuitState: breakerSnapshot.state,
+        isEligible,
+        inCooldown,
+        isProbeEligible,
         hasObservations: false,
         successRate: 0,
         availabilityScore: this.unobservedScore,
         recentFailures: 0,
-        consecutiveFailures: 0,
+        consecutiveFailures: breakerSnapshot.consecutiveFailures,
       };
     }
 
@@ -117,15 +140,9 @@ export class InMemoryProviderHealthTracker implements ProviderHealthTracker {
     const recentFailures = total - successes;
     const successRate = successes / total;
 
-    const cooldownUntil = record.cooldownUntil;
-    const inCooldown = cooldownUntil !== undefined && now < cooldownUntil;
-    const isProbeEligible = cooldownUntil !== undefined && !inCooldown;
-    const isEligible = !inCooldown;
-
-    // Penalize consecutive failures so degraded providers score lower than healthy ones
     const consecutivePenalty = Math.min(
       0.5,
-      record.consecutiveFailures * 0.15
+      breakerSnapshot.consecutiveFailures * 0.15
     );
     const availabilityScore = Math.max(
       0,
@@ -134,6 +151,7 @@ export class InMemoryProviderHealthTracker implements ProviderHealthTracker {
 
     return {
       providerId,
+      circuitState: breakerSnapshot.state,
       isEligible,
       inCooldown,
       isProbeEligible,
@@ -141,13 +159,13 @@ export class InMemoryProviderHealthTracker implements ProviderHealthTracker {
       successRate: Number(successRate.toFixed(4)),
       availabilityScore,
       recentFailures,
-      consecutiveFailures: record.consecutiveFailures,
+      consecutiveFailures: breakerSnapshot.consecutiveFailures,
       lastSuccessAt: record.lastSuccessAt,
       lastFailureAt: record.lastFailureAt,
     };
   }
 
   public isEligible(providerId: string, now = Date.now()): boolean {
-    return this.getHealthStatus(providerId, now).isEligible;
+    return this.circuitBreaker.isAvailable(providerId, now);
   }
 }

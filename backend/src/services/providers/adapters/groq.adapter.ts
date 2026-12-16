@@ -2,6 +2,7 @@ import Groq, {
   APIConnectionError,
   APIConnectionTimeoutError,
   APIError,
+  APIUserAbortError,
   AuthenticationError,
   BadRequestError,
   NotFoundError,
@@ -83,6 +84,7 @@ export class GroqAdapter implements LLMProvider {
         },
         {
           timeout: timeoutMs,
+          ...(request.signal ? { signal: request.signal } : {}),
         }
       );
 
@@ -115,10 +117,14 @@ export class GroqAdapter implements LLMProvider {
     }
 
     if (error instanceof RateLimitError) {
-      return new ProviderRateLimitError(this.providerId);
+      const retryAfterMs = this.parseRetryAfterMs(error);
+      return new ProviderRateLimitError(this.providerId, retryAfterMs);
     }
 
-    if (error instanceof APIConnectionTimeoutError) {
+    if (
+      error instanceof APIConnectionTimeoutError ||
+      error instanceof APIUserAbortError
+    ) {
       return new ProviderTimeoutError(this.providerId);
     }
 
@@ -145,5 +151,25 @@ export class GroqAdapter implements LLMProvider {
     }
 
     return new ProviderServiceError(this.providerId);
+  }
+
+  private parseRetryAfterMs(error: RateLimitError): number | undefined {
+    const headerValue = error.headers?.get?.("retry-after");
+    if (!headerValue) {
+      return undefined;
+    }
+
+    const seconds = Number(headerValue);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.round(seconds * 1000);
+    }
+
+    const targetDateMs = Date.parse(headerValue);
+    if (Number.isFinite(targetDateMs)) {
+      const diffMs = targetDateMs - Date.now();
+      return diffMs > 0 ? diffMs : undefined;
+    }
+
+    return undefined;
   }
 }
