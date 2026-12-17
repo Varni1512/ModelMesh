@@ -38,7 +38,14 @@ export const env = {
   groqApiKey: process.env.GROQ_API_KEY?.trim() || "",
   groqDefaultModel: process.env.GROQ_DEFAULT_MODEL?.trim() || "",
   openaiApiKey: process.env.OPENAI_API_KEY?.trim() || "",
+  openaiDefaultModel:
+    process.env.OPENAI_DEFAULT_MODEL?.trim() || "gpt-4o-mini",
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || "",
+  geminiDefaultModel:
+    process.env.GEMINI_DEFAULT_MODEL?.trim() || "gemini-3-flash-preview",
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() || "",
+  anthropicDefaultModel:
+    process.env.ANTHROPIC_DEFAULT_MODEL?.trim() || "claude-3-5-haiku-latest",
   providerTimeoutMs,
   execution: {
     maxAttemptsPerProvider: parsePositiveInt(

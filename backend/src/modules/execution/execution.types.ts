@@ -24,6 +24,7 @@ export interface ExecutionConfig {
 
 export type ErrorCategory =
   | "rate_limit"
+  | "quota_exceeded"
   | "timeout"
   | "connection"
   | "upstream_5xx"

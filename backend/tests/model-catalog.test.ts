@@ -5,20 +5,24 @@ import {
 } from "../src/services/routing/model.catalog.js";
 
 describe("ModelCatalog", () => {
-  it("lists only operational models and keeps planned providers non-operational", () => {
+  it("lists operational models for all implemented providers (groq, openai, gemini, anthropic)", () => {
     const catalog = createDefaultModelCatalog();
 
     const operational = catalog.listOperational();
-    const all = catalog.listAll();
+    const providers = new Set(operational.map((m) => m.providerId));
 
-    expect(all.length).toBeGreaterThan(operational.length);
-    expect(operational.every((m) => m.operational)).toBe(true);
-    expect(operational.every((m) => m.providerId === "groq")).toBe(true);
+    expect(providers.has("groq")).toBe(true);
+    expect(providers.has("openai")).toBe(true);
+    expect(providers.has("gemini")).toBe(true);
+    expect(providers.has("anthropic")).toBe(true);
 
-    const openaiModel = catalog.findModel("openai", "gpt-4o-mini");
-    const geminiModel = catalog.findModel("gemini", "gemini-2.0-flash");
-    expect(openaiModel?.operational).toBe(false);
-    expect(geminiModel?.operational).toBe(false);
+    expect(catalog.findModel("openai", "gpt-4o-mini")?.operational).toBe(true);
+    expect(
+      catalog.findModel("gemini", "gemini-3-flash-preview")?.operational
+    ).toBe(true);
+    expect(
+      catalog.findModel("anthropic", "claude-3-5-haiku-latest")?.operational
+    ).toBe(true);
   });
 
   it("supports registering and looking up models by provider and model ID", () => {

@@ -4,6 +4,7 @@ import {
   ProviderAuthenticationError,
   ProviderBadRequestError,
   ProviderConfigurationError,
+  ProviderQuotaExceededError,
   ProviderRateLimitError,
   ProviderServiceError,
   ProviderTimeoutError,
@@ -79,5 +80,13 @@ describe("ErrorClassifier", () => {
     );
     expect(validationErr.retryable).toBe(false);
     expect(validationErr.countsTowardCircuitBreaker).toBe(false);
+
+    const quotaErr = classifyError(
+      new ProviderQuotaExceededError("openai"),
+      "openai"
+    );
+    expect(quotaErr.retryable).toBe(false);
+    expect(quotaErr.countsTowardCircuitBreaker).toBe(false);
+    expect(quotaErr.category).toBe("quota_exceeded");
   });
 });

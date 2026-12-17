@@ -169,7 +169,7 @@ export class RoutingEngine implements RouterInterface {
 
     const allOperational = this.modelCatalog.listOperational();
     const scopedModels = allOperational.filter((entry) => {
-      if (!this.providerRegistry.has(entry.providerId)) {
+      if (!this.providerRegistry.isAvailable(entry.providerId)) {
         return false;
       }
       if (

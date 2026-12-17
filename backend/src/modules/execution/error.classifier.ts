@@ -5,6 +5,7 @@ import {
   ProviderAuthenticationError,
   ProviderBadRequestError,
   ProviderConfigurationError,
+  ProviderQuotaExceededError,
   ProviderRateLimitError,
   ProviderServiceError,
   ProviderTimeoutError,
@@ -109,6 +110,15 @@ export function classifyError(
       retryable: false,
       countsTowardCircuitBreaker: false,
       category: "invalid_request",
+      appError: error,
+    };
+  }
+
+  if (error instanceof ProviderQuotaExceededError) {
+    return {
+      retryable: false,
+      countsTowardCircuitBreaker: false,
+      category: "quota_exceeded",
       appError: error,
     };
   }

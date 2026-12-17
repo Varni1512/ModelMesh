@@ -87,6 +87,16 @@ export class ProviderRateLimitError extends AppError {
   }
 }
 
+export class ProviderQuotaExceededError extends AppError {
+  constructor(provider: string) {
+    super(
+      `Provider '${provider}' quota or credit balance is exhausted.`,
+      402,
+      "PROVIDER_QUOTA_EXCEEDED"
+    );
+  }
+}
+
 export class ProviderTimeoutError extends AppError {
   constructor(provider: string) {
     super(

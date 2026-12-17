@@ -4,7 +4,7 @@ import type {
   RoutingStrategy,
 } from "../services/routing/routing.types.js";
 
-export type ProviderId = "groq" | "openai" | "gemini";
+export type ProviderId = "groq" | "openai" | "gemini" | "anthropic";
 
 export type ChatRole = "system" | "user" | "assistant";
 
@@ -49,6 +49,12 @@ export interface ChatCompletionResponse {
 }
 
 export interface GroqProviderConfig {
+  apiKey: string;
+  defaultModel: string;
+  timeoutMs: number;
+}
+
+export interface StandardProviderConfig {
   apiKey: string;
   defaultModel: string;
   timeoutMs: number;
