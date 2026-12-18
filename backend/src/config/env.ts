@@ -90,4 +90,35 @@ export const env = {
       1
     ),
   },
+  redis: {
+    url: process.env.REDIS_URL?.trim() || "redis://localhost:6379",
+    enabled: parseBoolean(process.env.REDIS_ENABLED, true),
+    connectTimeoutMs: parsePositiveInt(process.env.REDIS_CONNECT_TIMEOUT, 5000),
+  },
+  rateLimit: {
+    enabled: parseBoolean(process.env.RATE_LIMIT_ENABLED, true),
+    clientMaxRequests: parsePositiveInt(process.env.CLIENT_RATE_LIMIT_MAX, 60),
+    clientWindowSeconds: parsePositiveInt(
+      process.env.CLIENT_RATE_LIMIT_WINDOW_SECONDS,
+      60
+    ),
+    providerWindowSeconds: parsePositiveInt(
+      process.env.PROVIDER_RATE_LIMIT_WINDOW_SECONDS,
+      60
+    ),
+    providerLimits: {
+      groq: parsePositiveInt(process.env.PROVIDER_RATE_LIMIT_GROQ, 120),
+      openai: parsePositiveInt(process.env.PROVIDER_RATE_LIMIT_OPENAI, 120),
+      gemini: parsePositiveInt(process.env.PROVIDER_RATE_LIMIT_GEMINI, 120),
+      anthropic: parsePositiveInt(
+        process.env.PROVIDER_RATE_LIMIT_ANTHROPIC,
+        120
+      ),
+    },
+  },
+  cache: {
+    enabled: parseBoolean(process.env.CACHE_ENABLED, true),
+    ttlSeconds: parsePositiveInt(process.env.CACHE_TTL_SECONDS, 300),
+    keyVersion: process.env.CACHE_KEY_VERSION?.trim() || "v1",
+  },
 };

@@ -1,13 +1,21 @@
 import { Router } from "express";
+import type { RedisManager } from "../modules/redis/redis.manager.js";
 
-const router = Router();
+export function createHealthRouter(redisManager?: RedisManager): Router {
+  const router = Router();
 
-router.get("/", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "ModelMesh API is running",
-    timestamp: new Date().toISOString(),
+  router.get("/", async (_req, res) => {
+    const redis = redisManager ? await redisManager.checkHealth() : undefined;
+
+    res.status(200).json({
+      success: true,
+      message: "ModelMesh API is running",
+      timestamp: new Date().toISOString(),
+      ...(redis ? { redis } : {}),
+    });
   });
-});
 
-export default router;
+  return router;
+}
+
+export default createHealthRouter();

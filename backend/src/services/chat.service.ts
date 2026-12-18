@@ -1,9 +1,11 @@
+import type { CacheService } from "../modules/cache/cache.service.js";
 import {
   createExecutionConfig,
   type ExecutionConfigOverrides,
 } from "../modules/execution/execution.config.js";
 import { ExecutionOrchestrator } from "../modules/execution/execution.orchestrator.js";
 import type { ExecutionLogger } from "../modules/execution/execution.types.js";
+import type { ProviderRateLimiter } from "../modules/rate-limit/provider-rate-limiter.js";
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
@@ -28,17 +30,20 @@ export interface ChatServiceOptions {
   executionOrchestrator?: ExecutionOrchestrator;
   executionConfig?: ExecutionConfigOverrides;
   logger?: ExecutionLogger;
+  cacheService?: CacheService;
+  providerRateLimiter?: ProviderRateLimiter;
 }
 
 /**
  * Core chat completion service.
- * Coordinates route selection via RouterInterface and resilient execution via ExecutionOrchestrator.
+ * Coordinates caching, route selection via RouterInterface, and resilient execution via ExecutionOrchestrator.
  */
 export class ChatService {
   private readonly routingEngine: RouterInterface;
   private readonly latencyTracker: LatencyTracker;
   private readonly healthTracker: ProviderHealthTracker;
   private readonly executionOrchestrator: ExecutionOrchestrator;
+  private readonly cacheService?: CacheService;
 
   constructor(
     private readonly providerRegistry: ProviderRegistry,
@@ -47,6 +52,7 @@ export class ChatService {
     this.latencyTracker = options.latencyTracker ?? new InMemoryLatencyTracker();
     this.healthTracker =
       options.healthTracker ?? new InMemoryProviderHealthTracker();
+    this.cacheService = options.cacheService;
     this.routingEngine =
       options.routingEngine ??
       new RoutingEngine({
@@ -60,6 +66,7 @@ export class ChatService {
         providerRegistry: this.providerRegistry,
         healthTracker: this.healthTracker,
         latencyTracker: this.latencyTracker,
+        providerRateLimiter: options.providerRateLimiter,
         config: createExecutionConfig(options.executionConfig),
         logger: options.logger,
       });
@@ -68,6 +75,20 @@ export class ChatService {
   public async createCompletion(
     request: ChatCompletionRequest
   ): Promise<ChatCompletionResponse> {
+    if (this.cacheService) {
+      const cached = await this.cacheService.get(request);
+      if (cached) {
+        return {
+          ...cached,
+          cache: {
+            hit: true,
+            keyVersion: this.cacheService.getKeyVersion(),
+            ttlSeconds: this.cacheService.getTtlSeconds(),
+          },
+        };
+      }
+    }
+
     const strategy: RoutingStrategy =
       request.routingStrategy ??
       request.routing?.strategy ??
@@ -90,9 +111,23 @@ export class ChatService {
       ? this.routingEngine.selectRankedCandidates(routingRequest)
       : [this.routingEngine.selectRoute(routingRequest)];
 
-    return this.executionOrchestrator.execute({
+    const response = await this.executionOrchestrator.execute({
       candidates,
       request,
     });
+
+    if (this.cacheService) {
+      await this.cacheService.set(request, response);
+      return {
+        ...response,
+        cache: {
+          hit: false,
+          keyVersion: this.cacheService.getKeyVersion(),
+          ...(request.cache?.bypass ? { bypassed: true } : {}),
+        },
+      };
+    }
+
+    return response;
   }
 }

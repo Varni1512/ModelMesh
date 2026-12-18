@@ -87,6 +87,12 @@ export class ProviderRateLimitError extends AppError {
   }
 }
 
+export class ClientRateLimitError extends AppError {
+  constructor(message = "Too many requests. Rate limit exceeded.") {
+    super(message, 429, "RATE_LIMIT_EXCEEDED");
+  }
+}
+
 export class ProviderQuotaExceededError extends AppError {
   constructor(provider: string) {
     super(

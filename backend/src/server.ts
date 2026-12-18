@@ -1,7 +1,28 @@
-import app from "./app.js";
+import app, { defaultRedisManager } from "./app.js";
 import { env } from "./config/env.js";
 
-app.listen(env.port, () => {
-  console.log(`ModelMesh running on port ${env.port}`);
-  console.log(`Environment: ${env.nodeEnv}`);
-});
+async function bootstrap() {
+  await defaultRedisManager.connect();
+
+  const server = app.listen(env.port, () => {
+    console.log(`ModelMesh running on port ${env.port}`);
+    console.log(`Environment: ${env.nodeEnv}`);
+  });
+
+  const shutdown = async (signal: string) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    server.close(async () => {
+      await defaultRedisManager.disconnect();
+      process.exit(0);
+    });
+  };
+
+  process.on("SIGINT", () => {
+    void shutdown("SIGINT");
+  });
+  process.on("SIGTERM", () => {
+    void shutdown("SIGTERM");
+  });
+}
+
+void bootstrap();

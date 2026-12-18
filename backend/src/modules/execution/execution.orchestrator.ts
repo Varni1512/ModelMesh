@@ -12,6 +12,7 @@ import {
   ExecutionDeadlineExceededError,
   NoEligibleModelError,
 } from "../../utils/errors.js";
+import type { ProviderRateLimiter } from "../rate-limit/provider-rate-limiter.js";
 import { classifyError } from "./error.classifier.js";
 import { createExecutionConfig } from "./execution.config.js";
 import { ConsoleExecutionLogger } from "./execution.logger.js";
@@ -29,6 +30,7 @@ export interface ExecutionOrchestratorDependencies {
   providerRegistry: ProviderRegistry;
   healthTracker: ProviderHealthTracker;
   latencyTracker: LatencyTracker;
+  providerRateLimiter?: ProviderRateLimiter;
   config?: ExecutionConfig;
   logger?: ExecutionLogger;
   sleepFn?: SleepFn;
@@ -50,6 +52,7 @@ export class ExecutionOrchestrator {
   private readonly providerRegistry: ProviderRegistry;
   private readonly healthTracker: ProviderHealthTracker;
   private readonly latencyTracker: LatencyTracker;
+  private readonly providerRateLimiter?: ProviderRateLimiter;
   private readonly config: ExecutionConfig;
   private readonly logger: ExecutionLogger;
   private readonly sleepFn: SleepFn;
@@ -60,6 +63,7 @@ export class ExecutionOrchestrator {
     this.providerRegistry = deps.providerRegistry;
     this.healthTracker = deps.healthTracker;
     this.latencyTracker = deps.latencyTracker;
+    this.providerRateLimiter = deps.providerRateLimiter;
     this.config = deps.config ?? createExecutionConfig();
     this.logger = deps.logger ?? new ConsoleExecutionLogger();
     this.sleepFn = deps.sleepFn ?? defaultSleep;
@@ -119,6 +123,15 @@ export class ExecutionOrchestrator {
         attemptedProviders.push(candidate.provider);
       }
       attemptedModels.push(candidate.model);
+
+      if (this.providerRateLimiter) {
+        try {
+          await this.providerRateLimiter.acquire(candidate.provider);
+        } catch (err) {
+          lastError = classifyError(err, candidate.provider).appError;
+          continue;
+        }
+      }
 
       const provider = this.providerRegistry.get(candidate.provider);
 

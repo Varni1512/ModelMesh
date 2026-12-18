@@ -101,6 +101,12 @@ export const chatCompletionRequestSchema = z
       .optional(),
     routingStrategy: routingStrategySchema.optional(),
     routing: routingOptionsSchema.optional(),
+    stream: z.boolean().optional(),
+    cache: z
+      .object({
+        bypass: z.boolean().optional(),
+      })
+      .optional(),
   })
   .refine(
     (data) => {
@@ -133,7 +139,22 @@ export class ChatController {
       throw new ValidationError("Invalid chat completion request.", details);
     }
 
-    const result = await this.chatService.createCompletion(parsed.data);
+    const bypassHeader = req.header("x-cache-bypass")?.trim().toLowerCase();
+    const cacheBypass =
+      parsed.data.cache?.bypass === true ||
+      bypassHeader === "true" ||
+      bypassHeader === "1";
+
+    const clientId =
+      typeof res.locals.clientId === "string"
+        ? res.locals.clientId
+        : undefined;
+
+    const result = await this.chatService.createCompletion({
+      ...parsed.data,
+      ...(clientId ? { clientId } : {}),
+      ...(cacheBypass ? { cache: { bypass: true } } : {}),
+    });
 
     res.status(200).json({
       success: true,

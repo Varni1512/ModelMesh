@@ -1,3 +1,4 @@
+import type { CacheMetadata } from "../modules/cache/cache.types.js";
 import type {
   RoutingConfig,
   RoutingMetadata,
@@ -22,6 +23,11 @@ export interface ChatCompletionRequest {
   timeoutMs?: number;
   routingStrategy?: RoutingStrategy;
   routing?: Partial<RoutingConfig>;
+  clientId?: string;
+  stream?: boolean;
+  cache?: {
+    bypass?: boolean;
+  };
 }
 
 export interface ProviderCompletionRequest {
@@ -46,6 +52,7 @@ export interface ChatCompletionResponse {
   usage: TokenUsage;
   latencyMs: number;
   routing?: RoutingMetadata;
+  cache?: CacheMetadata;
 }
 
 export interface GroqProviderConfig {
