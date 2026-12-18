@@ -149,10 +149,15 @@ export class ChatController {
       typeof res.locals.clientId === "string"
         ? res.locals.clientId
         : undefined;
+    const requestId =
+      typeof res.locals.requestId === "string"
+        ? res.locals.requestId
+        : undefined;
 
     const result = await this.chatService.createCompletion({
       ...parsed.data,
       ...(clientId ? { clientId } : {}),
+      ...(requestId ? { requestId } : {}),
       ...(cacheBypass ? { cache: { bypass: true } } : {}),
     });
 

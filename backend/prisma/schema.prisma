@@ -1,0 +1,172 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  DEVELOPER
+  VIEWER
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  DELETED
+}
+
+enum ProviderType {
+  GROQ
+  OPENAI
+  GEMINI
+  ANTHROPIC
+}
+
+enum ProviderMode {
+  BYOK
+  MANAGED
+}
+
+enum ProviderConfigStatus {
+  ACTIVE
+  INACTIVE
+  REVOKED
+}
+
+enum UsageStatus {
+  SUCCESS
+  FAILED
+}
+
+model Tenant {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(120)
+  slug      String       @unique @db.VarChar(80)
+  status    TenantStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @db.Timestamptz
+  updatedAt DateTime     @updatedAt @db.Timestamptz
+
+  users           User[]
+  apiKeys         ApiKey[]
+  providerConfigs ProviderConfiguration[]
+  usageRecords    UsageRecord[]
+  requestLogs     RequestLog[]
+
+  @@index([status])
+  @@map("tenants")
+}
+
+model User {
+  id        String     @id @default(uuid()) @db.Uuid
+  tenantId  String     @db.Uuid
+  email     String     @db.VarChar(255)
+  name      String     @db.VarChar(120)
+  role      UserRole   @default(DEVELOPER)
+  status    UserStatus @default(ACTIVE)
+  createdAt DateTime   @default(now()) @db.Timestamptz
+  updatedAt DateTime   @updatedAt @db.Timestamptz
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([email])
+  @@map("users")
+}
+
+model ApiKey {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @db.Uuid
+  name       String    @db.VarChar(120)
+  keyPrefix  String    @db.VarChar(24)
+  keyHash    String    @unique @db.VarChar(128)
+  lastUsedAt DateTime? @db.Timestamptz
+  expiresAt  DateTime? @db.Timestamptz
+  revokedAt  DateTime? @db.Timestamptz
+  createdAt  DateTime  @default(now()) @db.Timestamptz
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  usageRecords UsageRecord[]
+
+  @@index([tenantId])
+  @@index([keyPrefix])
+  @@map("api_keys")
+}
+
+model ProviderConfiguration {
+  id                   String               @id @default(uuid()) @db.Uuid
+  tenantId             String               @db.Uuid
+  provider             ProviderType
+  mode                 ProviderMode         @default(MANAGED)
+  encryptedCredentials String?              @db.Text
+  status               ProviderConfigStatus @default(ACTIVE)
+  defaultModel         String?              @db.VarChar(128)
+  createdAt            DateTime             @default(now()) @db.Timestamptz
+  updatedAt            DateTime             @updatedAt @db.Timestamptz
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, provider])
+  @@index([tenantId, status])
+  @@map("provider_configurations")
+}
+
+model UsageRecord {
+  id              String       @id @default(uuid()) @db.Uuid
+  tenantId        String       @db.Uuid
+  apiKeyId        String?      @db.Uuid
+  provider        ProviderType
+  model           String       @db.VarChar(128)
+  routingStrategy String       @db.VarChar(48)
+  inputTokens     Int          @default(0)
+  outputTokens    Int          @default(0)
+  totalTokens     Int          @default(0)
+  estimatedCost   Decimal      @db.Decimal(18, 8)
+  latencyMs       Int
+  cacheHit        Boolean      @default(false)
+  fallbackUsed    Boolean      @default(false)
+  attemptCount    Int          @default(1)
+  status          UsageStatus
+  errorCode       String?      @db.VarChar(64)
+  requestId       String       @db.VarChar(64)
+  createdAt       DateTime     @default(now()) @db.Timestamptz
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  apiKey ApiKey? @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([provider, model])
+  @@index([requestId])
+  @@index([apiKeyId])
+  @@map("usage_records")
+}
+
+model RequestLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String?  @db.Uuid
+  requestId  String   @db.VarChar(64)
+  method     String   @db.VarChar(12)
+  endpoint   String   @db.VarChar(255)
+  statusCode Int
+  durationMs Int
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([requestId])
+  @@index([createdAt])
+  @@map("request_logs")
+}

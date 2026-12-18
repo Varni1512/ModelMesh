@@ -1,0 +1,135 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { DatabaseUnavailableError } from "../../utils/errors.js";
+import type { DatabaseService } from "../database/database.service.js";
+import type {
+  RecordUsageInput,
+  UsageFilterOptions,
+  UsageRecordEntry,
+  UsageSummary,
+} from "./usage.types.js";
+
+export class UsageRepository {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  private requireClient(): PrismaClient {
+    const client = this.databaseService.getClient();
+    if (!client) {
+      throw new DatabaseUnavailableError();
+    }
+    return client;
+  }
+
+  public async record(input: RecordUsageInput): Promise<UsageRecordEntry> {
+    const client = this.requireClient();
+    const inputTokens = Math.max(0, input.inputTokens ?? 0);
+    const outputTokens = Math.max(0, input.outputTokens ?? 0);
+    const totalTokens = Math.max(
+      0,
+      input.totalTokens ?? inputTokens + outputTokens
+    );
+
+    const decimalCost =
+      input.estimatedCost instanceof Prisma.Decimal
+        ? input.estimatedCost
+        : new Prisma.Decimal(input.estimatedCost);
+
+    return client.usageRecord.create({
+      data: {
+        tenantId: input.tenantId,
+        apiKeyId: input.apiKeyId ?? null,
+        provider: input.provider,
+        model: input.model,
+        routingStrategy: input.routingStrategy,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        estimatedCost: decimalCost,
+        latencyMs: Math.max(0, Math.round(input.latencyMs)),
+        cacheHit: input.cacheHit ?? false,
+        fallbackUsed: input.fallbackUsed ?? false,
+        attemptCount: Math.max(1, input.attemptCount ?? 1),
+        status: input.status,
+        errorCode: input.errorCode ?? null,
+        requestId: input.requestId,
+      },
+    });
+  }
+
+  private buildWhereClause(
+    tenantId: string,
+    filters: UsageFilterOptions = {}
+  ): Prisma.UsageRecordWhereInput {
+    const createdAtFilter: Prisma.DateTimeFilter = {};
+    if (filters.startDate) {
+      createdAtFilter.gte = filters.startDate;
+    }
+    if (filters.endDate) {
+      createdAtFilter.lte = filters.endDate;
+    }
+
+    return {
+      tenantId,
+      ...(filters.provider ? { provider: filters.provider } : {}),
+      ...(filters.model ? { model: filters.model } : {}),
+      ...(filters.startDate || filters.endDate
+        ? { createdAt: createdAtFilter }
+        : {}),
+    };
+  }
+
+  public async findByTenant(
+    tenantId: string,
+    filters: UsageFilterOptions = {}
+  ): Promise<UsageRecordEntry[]> {
+    const client = this.requireClient();
+    return client.usageRecord.findMany({
+      where: this.buildWhereClause(tenantId, filters),
+      orderBy: { createdAt: "desc" },
+      take: filters.limit ?? 100,
+    });
+  }
+
+  public async summarizeByTenant(
+    tenantId: string,
+    filters: UsageFilterOptions = {}
+  ): Promise<UsageSummary> {
+    const client = this.requireClient();
+    const where = this.buildWhereClause(tenantId, filters);
+
+    const [aggregate, successCount, cacheHitCount] = await Promise.all([
+      client.usageRecord.aggregate({
+        where,
+        _count: { _all: true },
+        _sum: {
+          inputTokens: true,
+          outputTokens: true,
+          totalTokens: true,
+          estimatedCost: true,
+        },
+      }),
+      client.usageRecord.count({
+        where: { ...where, status: "SUCCESS" },
+      }),
+      client.usageRecord.count({
+        where: { ...where, cacheHit: true },
+      }),
+    ]);
+
+    const totalRequests = aggregate._count._all;
+    const totalEstimatedCost = aggregate._sum.estimatedCost
+      ? aggregate._sum.estimatedCost.toFixed(8)
+      : "0.00000000";
+
+    return {
+      tenantId,
+      totalRequests,
+      successfulRequests: successCount,
+      failedRequests: Math.max(0, totalRequests - successCount),
+      cacheHits: cacheHitCount,
+      totalInputTokens: aggregate._sum.inputTokens ?? 0,
+      totalOutputTokens: aggregate._sum.outputTokens ?? 0,
+      totalTokens: aggregate._sum.totalTokens ?? 0,
+      totalEstimatedCost,
+    };
+  }
+}

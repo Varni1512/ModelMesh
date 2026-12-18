@@ -121,4 +121,15 @@ export const env = {
     ttlSeconds: parsePositiveInt(process.env.CACHE_TTL_SECONDS, 300),
     keyVersion: process.env.CACHE_KEY_VERSION?.trim() || "v1",
   },
+  database: {
+    url:
+      process.env.DATABASE_URL?.trim() ||
+      "postgresql://modelmesh:modelmesh_dev@localhost:5432/modelmesh",
+    poolSize: parsePositiveInt(process.env.DATABASE_POOL_SIZE, 10),
+    connectTimeoutMs: parsePositiveInt(
+      process.env.DATABASE_CONNECT_TIMEOUT,
+      5000
+    ),
+    enabled: parseBoolean(process.env.DATABASE_ENABLED, true),
+  },
 };

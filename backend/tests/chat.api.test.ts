@@ -59,13 +59,24 @@ describe("Chat API & Health Endpoints", () => {
     });
   });
 
-  it("preserves GET /api/v1/health", async () => {
+  it("preserves GET /api/v1/health and reports separate service statuses", async () => {
     const res = await fetch(`${baseUrl}/api/v1/health`);
-    const body = (await res.json()) as { success: boolean; message: string };
+    const body = (await res.json()) as {
+      success: boolean;
+      message: string;
+      services: {
+        api: { status: string };
+        postgres: { status: string };
+        redis: { status: string };
+      };
+    };
 
     expect(res.status).toBe(200);
     expect(body.success).toBe(true);
     expect(body.message).toBe("ModelMesh API is running");
+    expect(body.services.api.status).toBe("healthy");
+    expect(body.services.postgres).toBeDefined();
+    expect(body.services.redis).toBeDefined();
   });
 
   it("returns standardized completion response for valid POST /api/v1/chat/completions", async () => {

@@ -24,6 +24,9 @@ export interface ChatCompletionRequest {
   routingStrategy?: RoutingStrategy;
   routing?: Partial<RoutingConfig>;
   clientId?: string;
+  tenantId?: string;
+  apiKeyId?: string;
+  requestId?: string;
   stream?: boolean;
   cache?: {
     bypass?: boolean;

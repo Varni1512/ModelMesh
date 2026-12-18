@@ -146,3 +146,15 @@ export class NotFoundError extends AppError {
     super(message, 404, "NOT_FOUND");
   }
 }
+
+export class ConflictError extends AppError {
+  constructor(message = "Resource already exists.") {
+    super(message, 409, "CONFLICT");
+  }
+}
+
+export class DatabaseUnavailableError extends AppError {
+  constructor(message = "Database persistence is currently unavailable.") {
+    super(message, 503, "DATABASE_UNAVAILABLE");
+  }
+}
