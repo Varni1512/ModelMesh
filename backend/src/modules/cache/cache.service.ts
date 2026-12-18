@@ -62,7 +62,7 @@ export class CacheService {
   public buildCacheKey(request: ChatCompletionRequest): string {
     const payload = {
       version: this.config.keyVersion,
-      clientId: request.clientId ?? "dev:anonymous",
+      tenantId: request.tenantId ?? request.clientId ?? "unauthenticated",
       provider: request.provider,
       model: request.model ?? "default",
       messages: request.messages.map((m) => ({

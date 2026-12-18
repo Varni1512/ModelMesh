@@ -127,6 +127,38 @@ describe("RedisManager", () => {
     expect(logs.some((l) => l.event === "redis.reconnecting")).toBe(true);
   });
 
+  it("recovers via checkHealth after an initial connection failure once Redis becomes available", async () => {
+    let shouldFail = true;
+    const mockClient = createMockRedisClient();
+    mockClient.connect = vi.fn(async () => {
+      if (shouldFail) {
+        throw new Error("ECONNREFUSED");
+      }
+      mockClient.isOpen = true;
+      mockClient.isReady = true;
+    });
+
+    const manager = new RedisManager({
+      config: {
+        url: "redis://localhost:6379",
+        enabled: true,
+        connectTimeoutMs: 1000,
+      },
+      clientFactory: () => mockClient,
+      logger: { log: () => {} },
+      reconnectCooldownMs: 0,
+    });
+
+    expect(await manager.connect()).toBe(false);
+    expect(manager.getState()).toBe("degraded");
+
+    shouldFail = false;
+    const recovered = await manager.checkHealth();
+    expect(recovered.connected).toBe(true);
+    expect(recovered.status).toBe("connected");
+    expect(manager.getState()).toBe("connected");
+  });
+
   it("reports disabled state when REDIS_ENABLED is false", async () => {
     const manager = new RedisManager({
       config: {

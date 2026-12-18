@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
+import type { AuthContext } from "../modules/auth/auth.types.js";
 import type { ChatService } from "../services/chat.service.js";
 import { ValidationError } from "../utils/errors.js";
 
@@ -145,10 +146,16 @@ export class ChatController {
       bypassHeader === "true" ||
       bypassHeader === "1";
 
+    const auth = res.locals.auth as AuthContext | undefined;
+    const tenantId = auth?.tenantId;
+    const apiKeyId =
+      auth?.authenticationType === "api_key" ? auth.apiKeyId : undefined;
+
     const clientId =
-      typeof res.locals.clientId === "string"
+      tenantId ??
+      (typeof res.locals.clientId === "string"
         ? res.locals.clientId
-        : undefined;
+        : undefined);
     const requestId =
       typeof res.locals.requestId === "string"
         ? res.locals.requestId
@@ -156,6 +163,8 @@ export class ChatController {
 
     const result = await this.chatService.createCompletion({
       ...parsed.data,
+      ...(tenantId ? { tenantId } : {}),
+      ...(apiKeyId ? { apiKeyId } : {}),
       ...(clientId ? { clientId } : {}),
       ...(requestId ? { requestId } : {}),
       ...(cacheBypass ? { cache: { bypass: true } } : {}),

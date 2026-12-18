@@ -88,7 +88,7 @@ export class ProviderConfigRepository {
     }
 
     return client.providerConfiguration.update({
-      where: { id },
+      where: { id, tenantId },
       data: { status },
     });
   }

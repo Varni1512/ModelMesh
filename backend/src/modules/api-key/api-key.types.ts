@@ -24,6 +24,7 @@ export interface ApiKeyMetadata {
 export interface CreateApiKeyInput {
   tenantId: string;
   name: string;
+  environment?: "live" | "dev";
   expiresAt?: Date | null;
 }
 

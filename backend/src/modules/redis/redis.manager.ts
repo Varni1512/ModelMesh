@@ -19,27 +19,28 @@ export interface RedisManagerOptions {
   config?: RedisConfig;
   clientFactory?: (config: RedisConfig) => RedisClientLike;
   logger?: RedisLogger;
-  maxReconnectAttempts?: number;
+  reconnectCooldownMs?: number;
 }
 
 /**
  * Manages a single shared Redis client lifecycle with graceful degradation,
- * reconnection handling, health checks, and clean shutdown.
+ * bounded reconnection, health recovery, and clean shutdown.
  */
 export class RedisManager {
   private readonly config: RedisConfig;
   private readonly clientFactory: (config: RedisConfig) => RedisClientLike;
   private readonly logger: RedisLogger;
-  private readonly maxReconnectAttempts: number;
+  private readonly reconnectCooldownMs: number;
   private client: RedisClientLike | null = null;
   private connectPromise: Promise<boolean> | null = null;
   private state: RedisConnectionState;
   private shuttingDown = false;
+  private lastConnectAttemptAt = 0;
 
   constructor(options: RedisManagerOptions = {}) {
     this.config = options.config ?? env.redis;
     this.logger = options.logger ?? new ConsoleRedisLogger();
-    this.maxReconnectAttempts = options.maxReconnectAttempts ?? 10;
+    this.reconnectCooldownMs = options.reconnectCooldownMs ?? 5000;
     this.state = this.config.enabled ? "disconnected" : "disabled";
     this.clientFactory =
       options.clientFactory ??
@@ -49,10 +50,10 @@ export class RedisManager {
           socket: {
             connectTimeout: cfg.connectTimeoutMs,
             reconnectStrategy: (retries) => {
-              if (this.shuttingDown || retries > this.maxReconnectAttempts) {
+              if (this.shuttingDown) {
                 return false;
               }
-              return Math.min(retries * 200, 3000);
+              return Math.min(retries * 500, 5000);
             },
           },
         }) as unknown as RedisClientLike);
@@ -92,6 +93,7 @@ export class RedisManager {
 
     this.shuttingDown = false;
     this.state = "connecting";
+    this.lastConnectAttemptAt = Date.now();
 
     this.connectPromise = (async () => {
       try {
@@ -110,6 +112,7 @@ export class RedisManager {
         return true;
       } catch (error) {
         this.state = "degraded";
+        this.client = null;
         this.logger.log({
           timestamp: new Date().toISOString(),
           event: "redis.degraded",
@@ -162,6 +165,7 @@ export class RedisManager {
     client.on("end", () => {
       if (!this.shuttingDown) {
         this.state = "degraded";
+        this.client = null;
       }
     });
   }
@@ -173,6 +177,14 @@ export class RedisManager {
         connected: false,
         status: "disabled",
       };
+    }
+
+    if (
+      !this.isReady() &&
+      !this.shuttingDown &&
+      Date.now() - this.lastConnectAttemptAt >= this.reconnectCooldownMs
+    ) {
+      await this.connect();
     }
 
     const client = this.getClient();

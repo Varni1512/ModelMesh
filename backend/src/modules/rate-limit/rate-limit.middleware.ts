@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { ClientRateLimitError } from "../../utils/errors.js";
+import type { AuthContext } from "../auth/auth.types.js";
 import type {
   RateLimiterInterface,
   RateLimitLogger,
@@ -15,10 +16,18 @@ export interface ClientRateLimitMiddlewareOptions {
 }
 
 /**
- * Derives a safe, non-secret client identifier for rate limiting and cache isolation.
- * Hashes raw API keys / bearer tokens so credentials are never stored or logged.
+ * Derives rate-limit identity from authenticated context first.
+ * Never trusts x-client-id when an authenticated tenant/API-key context is present.
  */
-export function resolveClientIdentity(req: Request): string {
+export function resolveClientIdentity(req: Request, res?: Response): string {
+  const auth = res?.locals?.auth as AuthContext | undefined;
+  if (auth) {
+    if (auth.authenticationType === "api_key") {
+      return `tenant:${auth.tenantId}:key:${auth.apiKeyId}`;
+    }
+    return `tenant:${auth.tenantId}:user:${auth.userId}`;
+  }
+
   const explicitClientId = req.header("x-client-id")?.trim();
   if (explicitClientId) {
     return `client:${explicitClientId.slice(0, 64)}`;
@@ -33,21 +42,12 @@ export function resolveClientIdentity(req: Request): string {
     return `key:${hash}`;
   }
 
-  const authHeader = req.header("authorization")?.trim();
-  if (authHeader) {
-    const hash = createHash("sha256")
-      .update(authHeader)
-      .digest("hex")
-      .slice(0, 16);
-    return `auth:${hash}`;
-  }
-
   const ip = req.ip?.trim();
   if (ip) {
     return `ip:${ip}`;
   }
 
-  return "dev:anonymous";
+  return "unauthenticated";
 }
 
 export function createRateLimitMiddleware(
@@ -58,7 +58,8 @@ export function createRateLimitMiddleware(
     res: Response,
     next: NextFunction
   ): Promise<void> => {
-    const clientId = resolveClientIdentity(req);
+    const auth = res.locals.auth as AuthContext | undefined;
+    const clientId = resolveClientIdentity(req, res);
     res.locals.clientId = clientId;
 
     if (!options.enabled) {
@@ -66,7 +67,11 @@ export function createRateLimitMiddleware(
       return;
     }
 
-    const key = `rl:client:${clientId}`;
+    const key =
+      auth?.authenticationType === "api_key"
+        ? `rl:tenant:${auth.tenantId}:key:${auth.apiKeyId}`
+        : `rl:client:${clientId}`;
+
     const result = await options.rateLimiter.consume(
       key,
       options.maxRequests,

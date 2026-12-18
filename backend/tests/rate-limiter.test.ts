@@ -273,6 +273,7 @@ describe("Client RateLimitMiddleware HTTP Integration", () => {
         logger: new NoopExecutionLogger(),
       }),
       enableClientRateLimit: true,
+      enableApiKeyAuth: false,
     });
 
     // Note: default clientMaxRequests is 60, which is fine; let's also test middleware directly below

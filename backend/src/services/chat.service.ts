@@ -39,7 +39,6 @@ export interface ChatServiceOptions {
   cacheService?: CacheService;
   providerRateLimiter?: ProviderRateLimiter;
   usageService?: UsageService;
-  defaultTenantIdResolver?: () => Promise<string | null>;
 }
 
 /**
@@ -54,7 +53,6 @@ export class ChatService {
   private readonly executionOrchestrator: ExecutionOrchestrator;
   private readonly cacheService?: CacheService;
   private readonly usageService?: UsageService;
-  private readonly defaultTenantIdResolver?: () => Promise<string | null>;
 
   constructor(
     private readonly providerRegistry: ProviderRegistry,
@@ -65,7 +63,6 @@ export class ChatService {
       options.healthTracker ?? new InMemoryProviderHealthTracker();
     this.cacheService = options.cacheService;
     this.usageService = options.usageService;
-    this.defaultTenantIdResolver = options.defaultTenantIdResolver;
     this.routingEngine =
       options.routingEngine ??
       new RoutingEngine({
@@ -83,18 +80,6 @@ export class ChatService {
         config: createExecutionConfig(options.executionConfig),
         logger: options.logger,
       });
-  }
-
-  private async resolveTenantId(
-    request: ChatCompletionRequest
-  ): Promise<string | null> {
-    if (request.tenantId) {
-      return request.tenantId;
-    }
-    if (this.defaultTenantIdResolver) {
-      return this.defaultTenantIdResolver();
-    }
-    return null;
   }
 
   public async createCompletion(
@@ -243,7 +228,7 @@ export class ChatService {
       return;
     }
 
-    const tenantId = await this.resolveTenantId(params.request);
+    const tenantId = params.request.tenantId;
     if (!tenantId) {
       return;
     }

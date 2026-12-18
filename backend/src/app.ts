@@ -1,10 +1,25 @@
-import express from "express";
+import cookieParser from "cookie-parser";
 import cors from "cors";
+import express from "express";
 import helmet from "helmet";
 import { v4 as uuidv4 } from "uuid";
 import { env } from "./config/env.js";
 import { ChatController } from "./controllers/chat.controller.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.middleware.js";
+import { ApiKeyController } from "./modules/api-key/api-key.controller.js";
+import { ApiKeyRepository } from "./modules/api-key/api-key.repository.js";
+import { createApiKeyRouter } from "./modules/api-key/api-key.routes.js";
+import { ApiKeyService } from "./modules/api-key/api-key.service.js";
+import { AuthController } from "./modules/auth/auth.controller.js";
+import {
+  createApiKeyAuthMiddleware,
+  createDashboardAuthMiddleware,
+} from "./modules/auth/auth.middleware.js";
+import { createAuthRouter } from "./modules/auth/auth.routes.js";
+import { AuthService } from "./modules/auth/auth.service.js";
+import { PasswordService } from "./modules/auth/password.service.js";
+import { RefreshTokenRepository } from "./modules/auth/refresh-token.repository.js";
+import { TokenService } from "./modules/auth/token.service.js";
 import { CacheService } from "./modules/cache/cache.service.js";
 import { DatabaseService } from "./modules/database/database.service.js";
 import { ProviderRateLimiter } from "./modules/rate-limit/provider-rate-limiter.js";
@@ -16,6 +31,7 @@ import { RequestLogService } from "./modules/request-log/request-log.service.js"
 import { TenantRepository } from "./modules/tenant/tenant.repository.js";
 import { UsageRepository } from "./modules/usage/usage.repository.js";
 import { UsageService } from "./modules/usage/usage.service.js";
+import { UserRepository } from "./modules/user/user.repository.js";
 import { createChatRouter } from "./routes/chat.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import { ChatService } from "./services/chat.service.js";
@@ -30,15 +46,29 @@ export interface AppDependencies {
   providerRateLimiter?: ProviderRateLimiter;
   usageService?: UsageService;
   requestLogService?: RequestLogService;
+  apiKeyRepository?: ApiKeyRepository;
+  apiKeyService?: ApiKeyService;
+  userRepository?: UserRepository;
+  tenantRepository?: TenantRepository;
+  authService?: AuthService;
+  tokenService?: TokenService;
   enableClientRateLimit?: boolean;
+  enableApiKeyAuth?: boolean;
 }
 
 export function createApp(deps: AppDependencies = {}) {
   const app = express();
 
   app.use(helmet());
-  app.use(cors());
+  app.use(
+    cors(
+      env.corsOrigins.length > 0
+        ? { origin: env.corsOrigins, credentials: true }
+        : { credentials: true, origin: true }
+    )
+  );
   app.use(express.json({ limit: "1mb" }));
+  app.use(cookieParser());
 
   const redisManager = deps.redisManager ?? new RedisManager();
   const databaseService = deps.databaseService ?? new DatabaseService();
@@ -65,27 +95,29 @@ export function createApp(deps: AppDependencies = {}) {
   const requestLogService =
     deps.requestLogService ??
     new RequestLogService(new RequestLogRepository(databaseService));
-  const tenantRepository = new TenantRepository(databaseService);
 
-  let cachedDefaultTenantId: string | null = null;
-  const resolveDefaultTenantId = async (): Promise<string | null> => {
-    if (cachedDefaultTenantId) {
-      return cachedDefaultTenantId;
-    }
-    if (!databaseService.isReady()) {
-      return null;
-    }
-    try {
-      const tenant = await tenantRepository.findBySlug("modelmesh-dev");
-      if (tenant && tenant.status === "ACTIVE") {
-        cachedDefaultTenantId = tenant.id;
-        return tenant.id;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  };
+  const tenantRepository =
+    deps.tenantRepository ?? new TenantRepository(databaseService);
+  const userRepository =
+    deps.userRepository ?? new UserRepository(databaseService);
+  const apiKeyRepository =
+    deps.apiKeyRepository ?? new ApiKeyRepository(databaseService);
+  const apiKeyService =
+    deps.apiKeyService ?? new ApiKeyService(apiKeyRepository);
+  const refreshTokenRepository = new RefreshTokenRepository(databaseService);
+  const passwordService = new PasswordService();
+  const tokenService = deps.tokenService ?? new TokenService();
+
+  const authService =
+    deps.authService ??
+    new AuthService({
+      databaseService,
+      tenantRepository,
+      userRepository,
+      refreshTokenRepository,
+      passwordService,
+      tokenService,
+    });
 
   const chatService =
     deps.chatService ??
@@ -93,10 +125,24 @@ export function createApp(deps: AppDependencies = {}) {
       cacheService,
       providerRateLimiter,
       usageService,
-      defaultTenantIdResolver: resolveDefaultTenantId,
     });
 
   const chatController = new ChatController(chatService);
+  const authController = new AuthController(authService);
+  const apiKeyController = new ApiKeyController(apiKeyService);
+
+  const apiKeyAuthMiddleware = createApiKeyAuthMiddleware({
+    enabled: deps.enableApiKeyAuth ?? env.auth.enabled,
+    apiKeyRepository,
+    lastUsedIntervalSeconds: env.auth.apiKeyLastUsedIntervalSeconds,
+  });
+
+  const dashboardAuthMiddleware = createDashboardAuthMiddleware({
+    tokenService,
+    userRepository,
+    tenantRepository,
+  });
+
   const clientRateLimitMiddleware = createRateLimitMiddleware({
     enabled: deps.enableClientRateLimit ?? env.rateLimit.enabled,
     maxRequests: env.rateLimit.clientMaxRequests,
@@ -119,7 +165,7 @@ export function createApp(deps: AppDependencies = {}) {
           tenantId:
             typeof res.locals.tenantId === "string"
               ? res.locals.tenantId
-              : cachedDefaultTenantId,
+              : null,
           requestId,
           method: req.method,
           endpoint: req.baseUrl + req.path,
@@ -137,7 +183,25 @@ export function createApp(deps: AppDependencies = {}) {
     createHealthRouter({ redisManager, databaseService })
   );
   app.use(
+    "/api/v1/auth",
+    createAuthRouter({
+      authController,
+      dashboardAuthMiddleware,
+      rateLimiter,
+      loginRateLimitMax: env.auth.loginRateLimitMax,
+      loginRateLimitWindowSeconds: env.auth.loginRateLimitWindowSeconds,
+    })
+  );
+  app.use(
+    "/api/v1/keys",
+    createApiKeyRouter({
+      apiKeyController,
+      dashboardAuthMiddleware,
+    })
+  );
+  app.use(
     "/api/v1/chat",
+    apiKeyAuthMiddleware,
     clientRateLimitMiddleware,
     createChatRouter(chatController)
   );

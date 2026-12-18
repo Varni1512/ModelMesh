@@ -21,6 +21,19 @@ export class UsageRepository {
 
   public async record(input: RecordUsageInput): Promise<UsageRecordEntry> {
     const client = this.requireClient();
+
+    if (input.apiKeyId && client.apiKey?.findFirst) {
+      const ownedKey = await client.apiKey.findFirst({
+        where: { id: input.apiKeyId, tenantId: input.tenantId },
+        select: { id: true },
+      });
+      if (!ownedKey) {
+        throw new Error(
+          "Cross-tenant API key association rejected for usage record."
+        );
+      }
+    }
+
     const inputTokens = Math.max(0, input.inputTokens ?? 0);
     const outputTokens = Math.max(0, input.outputTokens ?? 0);
     const totalTokens = Math.max(

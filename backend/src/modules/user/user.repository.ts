@@ -1,4 +1,9 @@
-import type { PrismaClient, UserRole, UserStatus } from "@prisma/client";
+import type {
+  PrismaClient,
+  TenantStatus,
+  UserRole,
+  UserStatus,
+} from "@prisma/client";
 import {
   ConflictError,
   DatabaseUnavailableError,
@@ -14,6 +19,15 @@ function isUniqueConstraintError(error: unknown): boolean {
     "code" in error &&
     (error as { code?: string }).code === "P2002"
   );
+}
+
+export interface UserWithTenant extends UserRecord {
+  tenant: {
+    id: string;
+    name: string;
+    slug: string;
+    status: TenantStatus;
+  };
 }
 
 export class UserRepository {
@@ -35,6 +49,9 @@ export class UserRepository {
           tenantId: input.tenantId,
           email: input.email.toLowerCase(),
           name: input.name,
+          ...(input.passwordHash !== undefined
+            ? { passwordHash: input.passwordHash }
+            : {}),
           role: input.role ?? "DEVELOPER",
           status: input.status ?? "ACTIVE",
         },
@@ -67,6 +84,30 @@ export class UserRepository {
     });
   }
 
+  public async findByEmailWithTenant(
+    email: string,
+    tenantSlug?: string
+  ): Promise<UserWithTenant[]> {
+    const client = this.requireClient();
+    return client.user.findMany({
+      where: {
+        email: email.toLowerCase(),
+        ...(tenantSlug ? { tenant: { slug: tenantSlug } } : {}),
+      },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            status: true,
+          },
+        },
+      },
+      take: 2,
+    });
+  }
+
   public async updateRoleAndStatus(
     id: string,
     tenantId: string,
@@ -79,7 +120,7 @@ export class UserRepository {
     }
 
     return client.user.update({
-      where: { id },
+      where: { id, tenantId },
       data: {
         ...(updates.role ? { role: updates.role } : {}),
         ...(updates.status ? { status: updates.status } : {}),

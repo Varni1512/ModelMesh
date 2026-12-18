@@ -63,27 +63,51 @@ model Tenant {
   providerConfigs ProviderConfiguration[]
   usageRecords    UsageRecord[]
   requestLogs     RequestLog[]
+  refreshTokens   RefreshToken[]
 
   @@index([status])
   @@map("tenants")
 }
 
 model User {
-  id        String     @id @default(uuid()) @db.Uuid
-  tenantId  String     @db.Uuid
-  email     String     @db.VarChar(255)
-  name      String     @db.VarChar(120)
-  role      UserRole   @default(DEVELOPER)
-  status    UserStatus @default(ACTIVE)
-  createdAt DateTime   @default(now()) @db.Timestamptz
-  updatedAt DateTime   @updatedAt @db.Timestamptz
+  id           String     @id @default(uuid()) @db.Uuid
+  tenantId     String     @db.Uuid
+  email        String     @db.VarChar(255)
+  name         String     @db.VarChar(120)
+  passwordHash String?    @db.VarChar(255)
+  role         UserRole   @default(DEVELOPER)
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now()) @db.Timestamptz
+  updatedAt    DateTime   @updatedAt @db.Timestamptz
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
 
   @@unique([tenantId, email])
+  @@unique([id, tenantId])
   @@index([tenantId])
   @@index([email])
   @@map("users")
+}
+
+model RefreshToken {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @db.Uuid
+  tenantId          String    @db.Uuid
+  familyId          String    @db.Uuid
+  tokenHash         String    @unique @db.VarChar(128)
+  expiresAt         DateTime  @db.Timestamptz
+  revokedAt         DateTime? @db.Timestamptz
+  replacedByTokenId String?   @db.Uuid
+  createdAt         DateTime  @default(now()) @db.Timestamptz
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tenantId])
+  @@index([familyId])
+  @@map("refresh_tokens")
 }
 
 model ApiKey {
@@ -100,6 +124,7 @@ model ApiKey {
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   usageRecords UsageRecord[]
 
+  @@unique([id, tenantId])
   @@index([tenantId])
   @@index([keyPrefix])
   @@map("api_keys")
@@ -118,6 +143,7 @@ model ProviderConfiguration {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  @@unique([id, tenantId])
   @@unique([tenantId, provider])
   @@index([tenantId, status])
   @@map("provider_configurations")

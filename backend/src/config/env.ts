@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -132,4 +133,51 @@ export const env = {
     ),
     enabled: parseBoolean(process.env.DATABASE_ENABLED, true),
   },
+  auth: (() => {
+    const enabled = parseBoolean(process.env.AUTH_ENABLED, true);
+    const nodeEnv = process.env.NODE_ENV || "development";
+    const rawSecret = process.env.JWT_ACCESS_SECRET?.trim() || "";
+
+    if (enabled && nodeEnv === "production" && rawSecret.length < 32) {
+      throw new Error(
+        "JWT_ACCESS_SECRET must be at least 32 characters in production when AUTH_ENABLED=true."
+      );
+    }
+
+    const jwtAccessSecret =
+      rawSecret || randomBytes(32).toString("hex");
+
+    return {
+      enabled,
+      jwtAccessSecret,
+      jwtAccessTtl: process.env.JWT_ACCESS_TTL?.trim() || "15m",
+      jwtRefreshTtlDays: parsePositiveInt(
+        process.env.JWT_REFRESH_TTL_DAYS,
+        30
+      ),
+      jwtIssuer: process.env.JWT_ISSUER?.trim() || "modelmesh",
+      jwtAudience: process.env.JWT_AUDIENCE?.trim() || "modelmesh-api",
+      argon2MemoryCost: parsePositiveInt(
+        process.env.ARGON2_MEMORY_COST,
+        65536
+      ),
+      argon2TimeCost: parsePositiveInt(process.env.ARGON2_TIME_COST, 3),
+      loginRateLimitMax: parsePositiveInt(
+        process.env.LOGIN_RATE_LIMIT_MAX,
+        5
+      ),
+      loginRateLimitWindowSeconds: parsePositiveInt(
+        process.env.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+        60
+      ),
+      apiKeyLastUsedIntervalSeconds: parsePositiveInt(
+        process.env.API_KEY_LAST_USED_UPDATE_INTERVAL_SECONDS,
+        300
+      ),
+    };
+  })(),
+  corsOrigins:
+    process.env.CORS_ORIGINS?.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean) || [],
 };

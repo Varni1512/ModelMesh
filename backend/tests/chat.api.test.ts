@@ -38,7 +38,7 @@ describe("Chat API & Health Endpoints", () => {
       executionConfig: { retry: { maxAttemptsPerProvider: 1 } },
       logger: new NoopExecutionLogger(),
     });
-    const app = createApp({ chatService });
+    const app = createApp({ chatService, enableApiKeyAuth: false });
 
     await new Promise<void>((resolve) => {
       server = app.listen(0, () => {
