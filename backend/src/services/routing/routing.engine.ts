@@ -1,5 +1,6 @@
 import {
   NoEligibleModelError,
+  ProviderConfigurationError,
   UnsupportedModelError,
   UnsupportedProviderError,
 } from "../../utils/errors.js";
@@ -92,17 +93,28 @@ export class RoutingEngine implements RouterInterface {
       throw new UnsupportedProviderError("auto");
     }
 
+    if (
+      request.usableProviders &&
+      !request.usableProviders.includes(providerId as never)
+    ) {
+      if (!this.providerRegistry.has(providerId)) {
+        throw new UnsupportedProviderError(providerId);
+      }
+      throw new ProviderConfigurationError(
+        `Provider '${providerId}' is not configured or has been disabled for this tenant.`
+      );
+    }
+
     if (!this.providerRegistry.has(providerId)) {
       throw new UnsupportedProviderError(providerId);
     }
 
-    const providerInstance = this.providerRegistry.get(providerId);
     const isDefaultAlias =
       !requestedModel ||
       requestedModel === "default" ||
       requestedModel === "auto";
     const resolvedModelId = isDefaultAlias
-      ? providerInstance.getDefaultModel()
+      ? this.providerRegistry.get(providerId).getDefaultModel()
       : requestedModel;
 
     let entry = this.modelCatalog.findModel(providerId, resolvedModelId);
@@ -114,7 +126,7 @@ export class RoutingEngine implements RouterInterface {
 
       // Allow configured default models or test mocks that are not statically cataloged
       entry = {
-        providerId: providerInstance.providerId,
+        providerId: providerId as never,
         modelId: resolvedModelId,
         displayName: resolvedModelId,
         inputPricePerMillionTokens: 0,
@@ -169,7 +181,10 @@ export class RoutingEngine implements RouterInterface {
 
     const allOperational = this.modelCatalog.listOperational();
     const scopedModels = allOperational.filter((entry) => {
-      if (!this.providerRegistry.isAvailable(entry.providerId)) {
+      const providerUsable = request.usableProviders
+        ? request.usableProviders.includes(entry.providerId)
+        : this.providerRegistry.isAvailable(entry.providerId);
+      if (!providerUsable) {
         return false;
       }
       if (

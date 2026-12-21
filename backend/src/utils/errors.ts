@@ -170,3 +170,17 @@ export class ForbiddenError extends AppError {
     super(message, 403, "FORBIDDEN");
   }
 }
+
+export class InsufficientCreditsError extends AppError {
+  constructor(
+    message = "Your wallet balance is insufficient for this request."
+  ) {
+    super(message, 402, "INSUFFICIENT_CREDITS");
+  }
+}
+
+export class SpendingLimitExceededError extends AppError {
+  constructor(message = "Tenant spending limit has been reached.") {
+    super(message, 402, "SPENDING_LIMIT_EXCEEDED");
+  }
+}

@@ -17,6 +17,11 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function parseNonNegativeInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function parsePositiveNumber(
   value: string | undefined,
   fallback: number
@@ -180,4 +185,47 @@ export const env = {
     process.env.CORS_ORIGINS?.split(",")
       .map((s) => s.trim())
       .filter(Boolean) || [],
+  encryption: (() => {
+    const nodeEnv = process.env.NODE_ENV || "development";
+    const keyVersion =
+      process.env.CREDENTIALS_ENCRYPTION_KEY_VERSION?.trim() || "v1";
+    const rawKey = process.env.CREDENTIALS_ENCRYPTION_KEY?.trim() || "";
+
+    if (nodeEnv === "production" && rawKey.length === 0) {
+      throw new Error(
+        "CREDENTIALS_ENCRYPTION_KEY is required in production for BYOK credential encryption."
+      );
+    }
+
+    let legacyKeys: Record<string, string> = {};
+    const rawLegacy = process.env.CREDENTIALS_ENCRYPTION_LEGACY_KEYS?.trim();
+    if (rawLegacy) {
+      try {
+        legacyKeys = JSON.parse(rawLegacy) as Record<string, string>;
+      } catch {
+        throw new Error(
+          "CREDENTIALS_ENCRYPTION_LEGACY_KEYS must be valid JSON mapping version -> key."
+        );
+      }
+    }
+
+    return {
+      keyVersion,
+      masterKey: rawKey || randomBytes(32).toString("hex"),
+      hasExplicitMasterKey: rawKey.length > 0,
+      legacyKeys,
+    };
+  })(),
+  billing: {
+    mode: "FREE_BETA" as const,
+    monetizationEnabled: false,
+    dailyManagedRequestCap: parseNonNegativeInt(
+      process.env.FREE_BETA_DAILY_MANAGED_CAP,
+      1000
+    ),
+    monthlyManagedRequestCap: parseNonNegativeInt(
+      process.env.FREE_BETA_MONTHLY_MANAGED_CAP,
+      20000
+    ),
+  },
 };

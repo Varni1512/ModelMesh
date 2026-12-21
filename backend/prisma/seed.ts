@@ -50,6 +50,155 @@ async function main() {
   }
 
   console.log(`Seeded development tenant '${tenant.slug}' (${tenant.id}).`);
+
+  await prisma.wallet.upsert({
+    where: { tenantId: tenant.id },
+    update: {},
+    create: {
+      tenantId: tenant.id,
+      balanceMicroUsd: 0n,
+      reservedMicroUsd: 0n,
+      currency: "USD",
+      lowBalanceThresholdMicroUsd: 0n,
+    },
+  });
+
+  // Deactivate any previously seeded paid plans during Free Beta
+  await prisma.billingPlan.updateMany({
+    where: {
+      code: { in: ["FREE", "DEVELOPER", "PRO", "ENTERPRISE"] },
+    },
+    data: { isActive: false },
+  });
+
+  // Single active Free Beta plan (no paid tiers or checkout)
+  await prisma.billingPlan.upsert({
+    where: { code: "FREE_BETA" },
+    update: {
+      name: "Free Beta",
+      monthlyPriceMicroUsd: 0n,
+      includedCreditsMicroUsd: 0n,
+      requestsPerMinute: 60,
+      features: {
+        byok: true,
+        managed: true,
+        analytics: "standard",
+        fallback: true,
+        freeBeta: true,
+        paymentRequired: false,
+      },
+      isActive: true,
+    },
+    create: {
+      code: "FREE_BETA",
+      name: "Free Beta",
+      monthlyPriceMicroUsd: 0n,
+      includedCreditsMicroUsd: 0n,
+      requestsPerMinute: 60,
+      features: {
+        byok: true,
+        managed: true,
+        analytics: "standard",
+        fallback: true,
+        freeBeta: true,
+        paymentRequired: false,
+      },
+      isActive: true,
+    },
+  });
+
+  const defaultPricing = [
+    {
+      provider: "GROQ" as const,
+      model: "llama-3.1-8b-instant",
+      inputPricePerMillionMicroUsd: 50_000n,
+      outputPricePerMillionMicroUsd: 80_000n,
+      cachedInputPricePerMillionMicroUsd: 25_000n,
+    },
+    {
+      provider: "GROQ" as const,
+      model: "llama-3.3-70b-versatile",
+      inputPricePerMillionMicroUsd: 590_000n,
+      outputPricePerMillionMicroUsd: 790_000n,
+      cachedInputPricePerMillionMicroUsd: 295_000n,
+    },
+    {
+      provider: "GROQ" as const,
+      model: "openai/gpt-oss-20b",
+      inputPricePerMillionMicroUsd: 75_000n,
+      outputPricePerMillionMicroUsd: 300_000n,
+      cachedInputPricePerMillionMicroUsd: 37_500n,
+    },
+    {
+      provider: "OPENAI" as const,
+      model: "gpt-4o-mini",
+      inputPricePerMillionMicroUsd: 150_000n,
+      outputPricePerMillionMicroUsd: 600_000n,
+      cachedInputPricePerMillionMicroUsd: 75_000n,
+    },
+    {
+      provider: "OPENAI" as const,
+      model: "gpt-4o",
+      inputPricePerMillionMicroUsd: 2_500_000n,
+      outputPricePerMillionMicroUsd: 10_000_000n,
+      cachedInputPricePerMillionMicroUsd: 1_250_000n,
+    },
+    {
+      provider: "GEMINI" as const,
+      model: "gemini-2.0-flash",
+      inputPricePerMillionMicroUsd: 100_000n,
+      outputPricePerMillionMicroUsd: 400_000n,
+      cachedInputPricePerMillionMicroUsd: 25_000n,
+    },
+    {
+      provider: "GEMINI" as const,
+      model: "gemini-3-flash-preview",
+      inputPricePerMillionMicroUsd: 100_000n,
+      outputPricePerMillionMicroUsd: 400_000n,
+      cachedInputPricePerMillionMicroUsd: 25_000n,
+    },
+    {
+      provider: "ANTHROPIC" as const,
+      model: "claude-3-5-haiku-latest",
+      inputPricePerMillionMicroUsd: 800_000n,
+      outputPricePerMillionMicroUsd: 4_000_000n,
+      cachedInputPricePerMillionMicroUsd: 80_000n,
+    },
+    {
+      provider: "ANTHROPIC" as const,
+      model: "claude-sonnet-4-20250514",
+      inputPricePerMillionMicroUsd: 3_000_000n,
+      outputPricePerMillionMicroUsd: 15_000_000n,
+      cachedInputPricePerMillionMicroUsd: 300_000n,
+    },
+  ];
+
+  const pricingVersion = "2026-12-v1";
+  for (const entry of defaultPricing) {
+    await prisma.providerPricing.upsert({
+      where: {
+        provider_model_version: {
+          provider: entry.provider,
+          model: entry.model,
+          version: pricingVersion,
+        },
+      },
+      update: {
+        inputPricePerMillionMicroUsd: entry.inputPricePerMillionMicroUsd,
+        outputPricePerMillionMicroUsd: entry.outputPricePerMillionMicroUsd,
+        cachedInputPricePerMillionMicroUsd: entry.cachedInputPricePerMillionMicroUsd,
+        isActive: true,
+      },
+      create: {
+        ...entry,
+        version: pricingVersion,
+        currency: "USD",
+        isActive: true,
+      },
+    });
+  }
+
+  console.log("Seeded default billing plans and provider pricing.");
 }
 
 main()

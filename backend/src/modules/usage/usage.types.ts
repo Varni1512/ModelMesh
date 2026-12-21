@@ -1,4 +1,4 @@
-import type { ProviderType, UsageStatus } from "@prisma/client";
+import type { BillingStatus, ProviderMode, ProviderType, UsageStatus } from "@prisma/client";
 import type { Decimal } from "@prisma/client/runtime/library";
 
 export interface UsageRecordEntry {
@@ -8,10 +8,17 @@ export interface UsageRecordEntry {
   provider: ProviderType;
   model: string;
   routingStrategy: string;
+  executionMode: ProviderMode;
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens: number;
   totalTokens: number;
   estimatedCost: Decimal;
+  pricingVersion: string | null;
+  billableAmountMicroUsd: bigint;
+  currency: string;
+  billingStatus: BillingStatus;
+  walletTransactionId: string | null;
   latencyMs: number;
   cacheHit: boolean;
   fallbackUsed: boolean;
@@ -28,10 +35,17 @@ export interface RecordUsageInput {
   provider: ProviderType;
   model: string;
   routingStrategy: string;
+  executionMode: ProviderMode;
   inputTokens?: number;
   outputTokens?: number;
+  cachedInputTokens?: number;
   totalTokens?: number;
   estimatedCost: string | Decimal;
+  pricingVersion?: string | null;
+  billableAmountMicroUsd?: bigint;
+  currency?: string;
+  billingStatus?: BillingStatus;
+  walletTransactionId?: string | null;
   latencyMs: number;
   cacheHit?: boolean;
   fallbackUsed?: boolean;
@@ -59,4 +73,6 @@ export interface UsageSummary {
   totalOutputTokens: number;
   totalTokens: number;
   totalEstimatedCost: string;
+  totalBillableAmountMicroUsd: string;
+  totalBillableAmountUsd: string;
 }

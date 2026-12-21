@@ -55,6 +55,7 @@ export interface RoutingRequest {
   messages: readonly ChatMessage[];
   maxTokens?: number;
   routingConfig: RoutingConfig;
+  usableProviders?: readonly ProviderId[];
 }
 
 export interface EstimatedCost {
@@ -69,6 +70,7 @@ export interface RoutingMetadata {
   provider: ProviderId;
   model: string;
   strategy: RoutingStrategy;
+  executionMode?: "BYOK" | "MANAGED";
   estimatedCost: {
     amount: number;
     currency: string;

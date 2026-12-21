@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { DatabaseUnavailableError } from "../../utils/errors.js";
+import { microUsdToUsdString } from "../billing/billing.types.js";
 import type { DatabaseService } from "../database/database.service.js";
 import type {
   RecordUsageInput,
@@ -36,6 +37,7 @@ export class UsageRepository {
 
     const inputTokens = Math.max(0, input.inputTokens ?? 0);
     const outputTokens = Math.max(0, input.outputTokens ?? 0);
+    const cachedInputTokens = Math.max(0, input.cachedInputTokens ?? 0);
     const totalTokens = Math.max(
       0,
       input.totalTokens ?? inputTokens + outputTokens
@@ -53,10 +55,17 @@ export class UsageRepository {
         provider: input.provider,
         model: input.model,
         routingStrategy: input.routingStrategy,
+        executionMode: input.executionMode,
         inputTokens,
         outputTokens,
+        cachedInputTokens,
         totalTokens,
         estimatedCost: decimalCost,
+        pricingVersion: input.pricingVersion ?? null,
+        billableAmountMicroUsd: input.billableAmountMicroUsd ?? 0n,
+        currency: input.currency ?? "USD",
+        billingStatus: input.billingStatus ?? "NOT_APPLICABLE",
+        walletTransactionId: input.walletTransactionId ?? null,
         latencyMs: Math.max(0, Math.round(input.latencyMs)),
         cacheHit: input.cacheHit ?? false,
         fallbackUsed: input.fallbackUsed ?? false,
@@ -118,6 +127,7 @@ export class UsageRepository {
           outputTokens: true,
           totalTokens: true,
           estimatedCost: true,
+          billableAmountMicroUsd: true,
         },
       }),
       client.usageRecord.count({
@@ -132,6 +142,8 @@ export class UsageRepository {
     const totalEstimatedCost = aggregate._sum.estimatedCost
       ? aggregate._sum.estimatedCost.toFixed(8)
       : "0.00000000";
+    const totalBillableMicroUsd =
+      aggregate._sum.billableAmountMicroUsd ?? 0n;
 
     return {
       tenantId,
@@ -143,6 +155,23 @@ export class UsageRepository {
       totalOutputTokens: aggregate._sum.outputTokens ?? 0,
       totalTokens: aggregate._sum.totalTokens ?? 0,
       totalEstimatedCost,
+      totalBillableAmountMicroUsd: totalBillableMicroUsd.toString(),
+      totalBillableAmountUsd: microUsdToUsdString(totalBillableMicroUsd),
     };
+  }
+
+  public async countManagedRequestsSince(
+    tenantId: string,
+    since: Date
+  ): Promise<number> {
+    const client = this.requireClient();
+    return client.usageRecord.count({
+      where: {
+        tenantId,
+        executionMode: "MANAGED",
+        cacheHit: false,
+        createdAt: { gte: since },
+      },
+    });
   }
 }

@@ -29,6 +29,8 @@ export type Permission =
   | "provider_configs:read"
   | "provider_configs:write"
   | "usage:read"
+  | "billing:read"
+  | "billing:write"
   | "gateway:execute";
 
 export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
@@ -41,6 +43,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     "provider_configs:read",
     "provider_configs:write",
     "usage:read",
+    "billing:read",
+    "billing:write",
     "gateway:execute",
   ],
   ADMIN: [
@@ -52,6 +56,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     "provider_configs:read",
     "provider_configs:write",
     "usage:read",
+    "billing:read",
+    "billing:write",
     "gateway:execute",
   ],
   DEVELOPER: [
@@ -59,9 +65,16 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     "keys:read",
     "provider_configs:read",
     "usage:read",
+    "billing:read",
     "gateway:execute",
   ],
-  VIEWER: ["tenant:read", "keys:read", "provider_configs:read", "usage:read"],
+  VIEWER: [
+    "tenant:read",
+    "keys:read",
+    "provider_configs:read",
+    "usage:read",
+    "billing:read",
+  ],
 };
 
 export interface AccessTokenClaims {

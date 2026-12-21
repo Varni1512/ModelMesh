@@ -11,8 +11,16 @@ export interface ClientRateLimitMiddlewareOptions {
   enabled: boolean;
   maxRequests: number;
   windowSeconds: number;
+  tenantMaxRequests?: number;
   rateLimiter: RateLimiterInterface;
   logger?: RateLimitLogger;
+}
+
+export interface PreAuthRateLimitMiddlewareOptions {
+  enabled: boolean;
+  maxRequests: number;
+  windowSeconds: number;
+  rateLimiter: RateLimiterInterface;
 }
 
 /**
@@ -50,6 +58,43 @@ export function resolveClientIdentity(req: Request, res?: Response): string {
   return "unauthenticated";
 }
 
+/**
+ * Protects API-key authentication from brute-force / DB-flooding attacks by
+ * rate-limiting by client IP before PostgreSQL lookup.
+ */
+export function createPreAuthRateLimitMiddleware(
+  options: PreAuthRateLimitMiddlewareOptions
+) {
+  return async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    if (!options.enabled) {
+      next();
+      return;
+    }
+
+    const ip = req.ip?.trim() || "unknown";
+    const key = `rl:auth:ip:${ip}`;
+    const result = await options.rateLimiter.consume(
+      key,
+      options.maxRequests,
+      options.windowSeconds
+    );
+
+    if (!result.allowed) {
+      res.setHeader("RateLimit-Limit", String(result.limit));
+      res.setHeader("RateLimit-Remaining", "0");
+      res.setHeader("RateLimit-Reset", String(result.resetAfterSeconds));
+      next(new ClientRateLimitError("Too many authentication attempts."));
+      return;
+    }
+
+    next();
+  };
+}
+
 export function createRateLimitMiddleware(
   options: ClientRateLimitMiddlewareOptions
 ) {
@@ -67,13 +112,47 @@ export function createRateLimitMiddleware(
       return;
     }
 
-    const key =
-      auth?.authenticationType === "api_key"
-        ? `rl:tenant:${auth.tenantId}:key:${auth.apiKeyId}`
-        : `rl:client:${clientId}`;
+    if (auth?.authenticationType === "api_key") {
+      const tenantLimit = options.tenantMaxRequests ?? options.maxRequests * 2;
+      const [keyResult, tenantResult] = await Promise.all([
+        options.rateLimiter.consume(
+          `rl:apikey:${auth.apiKeyId}`,
+          options.maxRequests,
+          options.windowSeconds
+        ),
+        options.rateLimiter.consume(
+          `rl:tenant:${auth.tenantId}`,
+          tenantLimit,
+          options.windowSeconds
+        ),
+      ]);
+
+      const effective = !tenantResult.allowed ? tenantResult : keyResult;
+      res.setHeader("RateLimit-Limit", String(effective.limit));
+      res.setHeader("RateLimit-Remaining", String(effective.remaining));
+      res.setHeader("RateLimit-Reset", String(effective.resetAfterSeconds));
+
+      if (!effective.allowed) {
+        options.logger?.log({
+          timestamp: new Date().toISOString(),
+          event: "rate_limit.rejected",
+          scope: "client",
+          identifier: clientId,
+          limit: effective.limit,
+          currentCount: effective.currentCount,
+          source: effective.source,
+        });
+
+        next(new ClientRateLimitError());
+        return;
+      }
+
+      next();
+      return;
+    }
 
     const result = await options.rateLimiter.consume(
-      key,
+      `rl:client:${clientId}`,
       options.maxRequests,
       options.windowSeconds
     );

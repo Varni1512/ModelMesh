@@ -1,4 +1,10 @@
-import type { PrismaClient, ProviderConfigStatus } from "@prisma/client";
+import type {
+  CredentialValidationStatus,
+  PrismaClient,
+  ProviderConfigStatus,
+  ProviderMode,
+  ProviderType,
+} from "@prisma/client";
 import {
   ConflictError,
   DatabaseUnavailableError,
@@ -34,14 +40,18 @@ export class ProviderConfigRepository {
     input: CreateProviderConfigInput
   ): Promise<ProviderConfigRecord> {
     const client = this.requireClient();
+    const mode = input.mode ?? "MANAGED";
     try {
       return await client.providerConfiguration.create({
         data: {
           tenantId: input.tenantId,
           provider: input.provider,
-          mode: input.mode ?? "MANAGED",
+          mode,
           encryptedCredentials:
-            input.mode === "BYOK" ? (input.encryptedCredentials ?? null) : null,
+            mode === "BYOK" ? (input.encryptedCredentials ?? null) : null,
+          encryptionVersion:
+            mode === "BYOK" ? (input.encryptionVersion ?? null) : null,
+          credentialStatus: input.credentialStatus ?? "NOT_CONFIGURED",
           status: input.status ?? "ACTIVE",
           defaultModel: input.defaultModel ?? null,
         },
@@ -56,11 +66,66 @@ export class ProviderConfigRepository {
     }
   }
 
+  public async upsertByokCredentials(params: {
+    tenantId: string;
+    provider: ProviderType;
+    encryptedCredentials: string;
+    encryptionVersion: string;
+    defaultModel?: string | null;
+  }): Promise<ProviderConfigRecord> {
+    const client = this.requireClient();
+    return client.providerConfiguration.upsert({
+      where: {
+        tenantId_provider: {
+          tenantId: params.tenantId,
+          provider: params.provider,
+        },
+      },
+      create: {
+        tenantId: params.tenantId,
+        provider: params.provider,
+        mode: "BYOK",
+        encryptedCredentials: params.encryptedCredentials,
+        encryptionVersion: params.encryptionVersion,
+        credentialStatus: "PENDING_VALIDATION",
+        status: "ACTIVE",
+        defaultModel: params.defaultModel ?? null,
+      },
+      update: {
+        mode: "BYOK",
+        encryptedCredentials: params.encryptedCredentials,
+        encryptionVersion: params.encryptionVersion,
+        credentialStatus: "PENDING_VALIDATION",
+        status: "ACTIVE",
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        ...(params.defaultModel !== undefined
+          ? { defaultModel: params.defaultModel }
+          : {}),
+      },
+    });
+  }
+
   public async findByTenant(tenantId: string): Promise<ProviderConfigRecord[]> {
     const client = this.requireClient();
     return client.providerConfiguration.findMany({
       where: { tenantId },
       orderBy: { provider: "asc" },
+    });
+  }
+
+  public async findByTenantAndProvider(
+    tenantId: string,
+    provider: ProviderType
+  ): Promise<ProviderConfigRecord | null> {
+    const client = this.requireClient();
+    return client.providerConfiguration.findUnique({
+      where: {
+        tenantId_provider: {
+          tenantId,
+          provider,
+        },
+      },
     });
   }
 
@@ -90,6 +155,54 @@ export class ProviderConfigRepository {
     return client.providerConfiguration.update({
       where: { id, tenantId },
       data: { status },
+    });
+  }
+
+  public async updateByTenantAndProvider(
+    tenantId: string,
+    provider: ProviderType,
+    data: {
+      mode?: ProviderMode;
+      status?: ProviderConfigStatus;
+      defaultModel?: string | null;
+      encryptedCredentials?: string | null;
+      encryptionVersion?: string | null;
+      credentialStatus?: CredentialValidationStatus;
+      lastValidatedAt?: Date | null;
+      lastUsedAt?: Date | null;
+      lastErrorCode?: string | null;
+      lastErrorMessage?: string | null;
+    }
+  ): Promise<ProviderConfigRecord> {
+    const client = this.requireClient();
+    const existing = await this.findByTenantAndProvider(tenantId, provider);
+    if (!existing) {
+      throw new NotFoundError(
+        `Provider configuration for '${provider}' not found in tenant.`
+      );
+    }
+
+    return client.providerConfiguration.update({
+      where: {
+        tenantId_provider: {
+          tenantId,
+          provider,
+        },
+      },
+      data,
+    });
+  }
+
+  public async touchLastUsed(
+    tenantId: string,
+    provider: ProviderType,
+    now: Date = new Date()
+  ): Promise<void> {
+    const client = this.databaseService.getClient();
+    if (!client) return;
+    await client.providerConfiguration.updateMany({
+      where: { tenantId, provider },
+      data: { lastUsedAt: now },
     });
   }
 }

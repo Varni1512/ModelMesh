@@ -45,9 +45,65 @@ enum ProviderConfigStatus {
   REVOKED
 }
 
+enum CredentialValidationStatus {
+  NOT_CONFIGURED
+  PENDING_VALIDATION
+  VALID
+  INVALID
+  QUOTA_EXHAUSTED
+  TEMPORARILY_UNAVAILABLE
+  DISABLED
+}
+
 enum UsageStatus {
   SUCCESS
   FAILED
+}
+
+enum WalletTransactionType {
+  CREDIT_PURCHASE
+  USAGE_DEBIT
+  REFUND
+  ADMIN_ADJUSTMENT
+  SUBSCRIPTION_CREDIT
+  REVERSAL
+}
+
+enum WalletTransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REVERSED
+}
+
+enum BillingStatus {
+  NOT_APPLICABLE
+  RESERVED
+  BILLED
+  PENDING_RECONCILIATION
+  RELEASED
+  FREE_CACHE_HIT
+  FREE_BETA
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELED
+  EXPIRED
+  PAST_DUE
+}
+
+enum PaymentProvider {
+  STRIPE
+  RAZORPAY
+  MANUAL
+}
+
+enum PaymentStatus {
+  CREATED
+  VERIFIED
+  FAILED
+  REFUNDED
 }
 
 model Tenant {
@@ -64,6 +120,10 @@ model Tenant {
   usageRecords    UsageRecord[]
   requestLogs     RequestLog[]
   refreshTokens   RefreshToken[]
+  wallet          Wallet?
+  walletTxns      WalletTransaction[]
+  subscriptions   Subscription[]
+  paymentOrders   PaymentOrder[]
 
   @@index([status])
   @@map("tenants")
@@ -131,15 +191,21 @@ model ApiKey {
 }
 
 model ProviderConfiguration {
-  id                   String               @id @default(uuid()) @db.Uuid
-  tenantId             String               @db.Uuid
+  id                   String                     @id @default(uuid()) @db.Uuid
+  tenantId             String                     @db.Uuid
   provider             ProviderType
-  mode                 ProviderMode         @default(MANAGED)
-  encryptedCredentials String?              @db.Text
-  status               ProviderConfigStatus @default(ACTIVE)
-  defaultModel         String?              @db.VarChar(128)
-  createdAt            DateTime             @default(now()) @db.Timestamptz
-  updatedAt            DateTime             @updatedAt @db.Timestamptz
+  mode                 ProviderMode               @default(MANAGED)
+  encryptedCredentials String?                    @db.Text
+  encryptionVersion    String?                    @db.VarChar(16)
+  credentialStatus     CredentialValidationStatus @default(NOT_CONFIGURED)
+  status               ProviderConfigStatus       @default(ACTIVE)
+  defaultModel         String?                    @db.VarChar(128)
+  lastValidatedAt      DateTime?                  @db.Timestamptz
+  lastUsedAt           DateTime?                  @db.Timestamptz
+  lastErrorCode        String?                    @db.VarChar(64)
+  lastErrorMessage     String?                    @db.VarChar(255)
+  createdAt            DateTime                   @default(now()) @db.Timestamptz
+  updatedAt            DateTime                   @updatedAt @db.Timestamptz
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -150,24 +216,31 @@ model ProviderConfiguration {
 }
 
 model UsageRecord {
-  id              String       @id @default(uuid()) @db.Uuid
-  tenantId        String       @db.Uuid
-  apiKeyId        String?      @db.Uuid
-  provider        ProviderType
-  model           String       @db.VarChar(128)
-  routingStrategy String       @db.VarChar(48)
-  inputTokens     Int          @default(0)
-  outputTokens    Int          @default(0)
-  totalTokens     Int          @default(0)
-  estimatedCost   Decimal      @db.Decimal(18, 8)
-  latencyMs       Int
-  cacheHit        Boolean      @default(false)
-  fallbackUsed    Boolean      @default(false)
-  attemptCount    Int          @default(1)
-  status          UsageStatus
-  errorCode       String?      @db.VarChar(64)
-  requestId       String       @db.VarChar(64)
-  createdAt       DateTime     @default(now()) @db.Timestamptz
+  id                     String        @id @default(uuid()) @db.Uuid
+  tenantId               String        @db.Uuid
+  apiKeyId               String?       @db.Uuid
+  provider               ProviderType
+  model                  String        @db.VarChar(128)
+  routingStrategy        String        @db.VarChar(48)
+  executionMode          ProviderMode  @default(MANAGED)
+  inputTokens            Int           @default(0)
+  outputTokens           Int           @default(0)
+  cachedInputTokens      Int           @default(0)
+  totalTokens            Int           @default(0)
+  estimatedCost          Decimal       @db.Decimal(18, 8)
+  pricingVersion         String?       @db.VarChar(32)
+  billableAmountMicroUsd BigInt        @default(0)
+  currency               String        @default("USD") @db.VarChar(8)
+  billingStatus          BillingStatus @default(NOT_APPLICABLE)
+  walletTransactionId    String?       @db.Uuid
+  latencyMs              Int
+  cacheHit               Boolean       @default(false)
+  fallbackUsed           Boolean       @default(false)
+  attemptCount           Int           @default(1)
+  status                 UsageStatus
+  errorCode              String?       @db.VarChar(64)
+  requestId              String        @db.VarChar(64)
+  createdAt              DateTime      @default(now()) @db.Timestamptz
 
   tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   apiKey ApiKey? @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
@@ -176,7 +249,122 @@ model UsageRecord {
   @@index([provider, model])
   @@index([requestId])
   @@index([apiKeyId])
+  @@index([billingStatus])
   @@map("usage_records")
+}
+
+model Wallet {
+  id                          String   @id @default(uuid()) @db.Uuid
+  tenantId                    String   @unique @db.Uuid
+  balanceMicroUsd             BigInt   @default(0)
+  reservedMicroUsd            BigInt   @default(0)
+  currency                    String   @default("USD") @db.VarChar(8)
+  dailySpendLimitMicroUsd     BigInt?
+  monthlySpendLimitMicroUsd   BigInt?
+  lowBalanceThresholdMicroUsd BigInt   @default(1000000)
+  createdAt                   DateTime @default(now()) @db.Timestamptz
+  updatedAt                   DateTime @updatedAt @db.Timestamptz
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+model WalletTransaction {
+  id             String                  @id @default(uuid()) @db.Uuid
+  walletId       String                  @db.Uuid
+  tenantId       String                  @db.Uuid
+  type           WalletTransactionType
+  amountMicroUsd BigInt
+  currency       String                  @default("USD") @db.VarChar(8)
+  referenceId    String?                 @db.VarChar(128)
+  idempotencyKey String                  @unique @db.VarChar(128)
+  status         WalletTransactionStatus @default(COMPLETED)
+  metadata       Json?
+  createdAt      DateTime                @default(now()) @db.Timestamptz
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([walletId, createdAt])
+  @@index([referenceId])
+  @@map("wallet_transactions")
+}
+
+model ProviderPricing {
+  id                                 String       @id @default(uuid()) @db.Uuid
+  provider                           ProviderType
+  model                              String       @db.VarChar(128)
+  inputPricePerMillionMicroUsd       BigInt
+  outputPricePerMillionMicroUsd      BigInt
+  cachedInputPricePerMillionMicroUsd BigInt       @default(0)
+  currency                           String       @default("USD") @db.VarChar(8)
+  version                            String       @db.VarChar(32)
+  effectiveFrom                      DateTime     @default(now()) @db.Timestamptz
+  isActive                           Boolean      @default(true)
+  createdAt                          DateTime     @default(now()) @db.Timestamptz
+
+  @@unique([provider, model, version])
+  @@index([provider, model, isActive])
+  @@map("provider_pricing")
+}
+
+model BillingPlan {
+  id                      String   @id @default(uuid()) @db.Uuid
+  code                    String   @unique @db.VarChar(48)
+  name                    String   @db.VarChar(120)
+  monthlyPriceMicroUsd    BigInt
+  includedCreditsMicroUsd BigInt
+  requestsPerMinute       Int
+  features                Json
+  isActive                Boolean  @default(true)
+  createdAt               DateTime @default(now()) @db.Timestamptz
+  updatedAt               DateTime @updatedAt @db.Timestamptz
+
+  subscriptions Subscription[]
+
+  @@map("billing_plans")
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  tenantId               String             @db.Uuid
+  planId                 String             @db.Uuid
+  status                 SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart     DateTime           @db.Timestamptz
+  currentPeriodEnd       DateTime           @db.Timestamptz
+  cancelAtPeriodEnd      Boolean            @default(false)
+  canceledAt             DateTime?          @db.Timestamptz
+  externalSubscriptionId String?            @db.VarChar(128)
+  createdAt              DateTime           @default(now()) @db.Timestamptz
+  updatedAt              DateTime           @updatedAt @db.Timestamptz
+
+  tenant Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan   BillingPlan @relation(fields: [planId], references: [id])
+
+  @@index([tenantId, status])
+  @@map("subscriptions")
+}
+
+model PaymentOrder {
+  id                String          @id @default(uuid()) @db.Uuid
+  tenantId          String          @db.Uuid
+  provider          PaymentProvider
+  externalOrderId   String          @unique @db.VarChar(128)
+  externalPaymentId String?         @db.VarChar(128)
+  amountMicroUsd    BigInt
+  currency          String          @default("USD") @db.VarChar(8)
+  status            PaymentStatus   @default(CREATED)
+  idempotencyKey    String          @unique @db.VarChar(128)
+  createdAt         DateTime        @default(now()) @db.Timestamptz
+  updatedAt         DateTime        @updatedAt @db.Timestamptz
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("payment_orders")
 }
 
 model RequestLog {

@@ -164,6 +164,7 @@ describe("Cross-Tenant Repository & Service Isolation", () => {
         provider: "GROQ",
         model: "openai/gpt-oss-20b",
         routingStrategy: "explicit",
+        executionMode: "MANAGED",
         estimatedCost: "0.0001",
         latencyMs: 50,
         status: "SUCCESS",

@@ -67,4 +67,15 @@ export class UsageService {
   ): Promise<UsageSummary> {
     return this.usageRepository.summarizeByTenant(tenantId, filters);
   }
+
+  public async countManagedRequestsSince(
+    tenantId: string,
+    since: Date
+  ): Promise<number> {
+    try {
+      return await this.usageRepository.countManagedRequestsSince(tenantId, since);
+    } catch {
+      return 0;
+    }
+  }
 }

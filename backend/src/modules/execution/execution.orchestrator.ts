@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
+import type { LLMProvider } from "../../services/providers/interfaces/llm-provider.interface.js";
 import type { ProviderRegistry } from "../../services/providers/provider-registry.js";
 import type { LatencyTracker } from "../../services/routing/latency-tracker.js";
 import type { ProviderHealthTracker } from "../../services/routing/provider-health.js";
@@ -6,6 +7,7 @@ import type { RoutingDecision } from "../../services/routing/routing.types.js";
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
+  ProviderId,
 } from "../../types/llm.types.js";
 import {
   type AppError,
@@ -26,11 +28,22 @@ import {
   type SleepFn,
 } from "./retry.utils.js";
 
+export interface ResolvedProviderExecution {
+  adapter: LLMProvider;
+  executionMode: "BYOK" | "MANAGED";
+}
+
+export type TenantProviderResolver = (
+  providerId: ProviderId,
+  tenantId?: string
+) => Promise<ResolvedProviderExecution>;
+
 export interface ExecutionOrchestratorDependencies {
   providerRegistry: ProviderRegistry;
   healthTracker: ProviderHealthTracker;
   latencyTracker: LatencyTracker;
   providerRateLimiter?: ProviderRateLimiter;
+  providerResolver?: TenantProviderResolver;
   config?: ExecutionConfig;
   logger?: ExecutionLogger;
   sleepFn?: SleepFn;
@@ -53,6 +66,7 @@ export class ExecutionOrchestrator {
   private readonly healthTracker: ProviderHealthTracker;
   private readonly latencyTracker: LatencyTracker;
   private readonly providerRateLimiter?: ProviderRateLimiter;
+  private readonly providerResolver?: TenantProviderResolver;
   private readonly config: ExecutionConfig;
   private readonly logger: ExecutionLogger;
   private readonly sleepFn: SleepFn;
@@ -64,6 +78,7 @@ export class ExecutionOrchestrator {
     this.healthTracker = deps.healthTracker;
     this.latencyTracker = deps.latencyTracker;
     this.providerRateLimiter = deps.providerRateLimiter;
+    this.providerResolver = deps.providerResolver;
     this.config = deps.config ?? createExecutionConfig();
     this.logger = deps.logger ?? new ConsoleExecutionLogger();
     this.sleepFn = deps.sleepFn ?? defaultSleep;
@@ -133,7 +148,27 @@ export class ExecutionOrchestrator {
         }
       }
 
-      const provider = this.providerRegistry.get(candidate.provider);
+      let provider: LLMProvider;
+      let executionMode: "BYOK" | "MANAGED" = "MANAGED";
+
+      if (this.providerResolver) {
+        try {
+          const resolved = await this.providerResolver(
+            candidate.provider,
+            request.tenantId
+          );
+          provider = resolved.adapter;
+          executionMode = resolved.executionMode;
+        } catch (err) {
+          lastError = classifyError(err, candidate.provider).appError;
+          if (!classifyError(err, candidate.provider).retryable) {
+            throw lastError;
+          }
+          continue;
+        }
+      } else {
+        provider = this.providerRegistry.get(candidate.provider);
+      }
 
       for (
         let attempt = 1;
@@ -225,6 +260,7 @@ export class ExecutionOrchestrator {
               strategy: candidate.strategy,
               provider: candidate.provider,
               model: candidate.model,
+              executionMode,
               originalProvider: originalCandidate.provider,
               originalModel: originalCandidate.model,
               fallbackUsed,

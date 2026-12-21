@@ -4,6 +4,7 @@ import express from "express";
 import helmet from "helmet";
 import { v4 as uuidv4 } from "uuid";
 import { env } from "./config/env.js";
+import { isProviderConfigured } from "./config/providers.js";
 import { ChatController } from "./controllers/chat.controller.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.middleware.js";
 import { ApiKeyController } from "./modules/api-key/api-key.controller.js";
@@ -20,10 +21,26 @@ import { AuthService } from "./modules/auth/auth.service.js";
 import { PasswordService } from "./modules/auth/password.service.js";
 import { RefreshTokenRepository } from "./modules/auth/refresh-token.repository.js";
 import { TokenService } from "./modules/auth/token.service.js";
+import { BillingController } from "./modules/billing/billing.controller.js";
+import { createBillingRouter } from "./modules/billing/billing.routes.js";
+import { PlanRepository } from "./modules/billing/plan.repository.js";
+import { PricingRepository } from "./modules/billing/pricing.repository.js";
+import { PricingService } from "./modules/billing/pricing.service.js";
+import { SubscriptionService } from "./modules/billing/subscription.service.js";
 import { CacheService } from "./modules/cache/cache.service.js";
+import { CredentialEncryptionService } from "./modules/crypto/credential-encryption.service.js";
 import { DatabaseService } from "./modules/database/database.service.js";
+import { ProviderConfigController } from "./modules/provider-config/provider-config.controller.js";
+import { ProviderConfigRepository } from "./modules/provider-config/provider-config.repository.js";
+import { createProviderConfigRouter } from "./modules/provider-config/provider-config.routes.js";
+import { ProviderConfigService } from "./modules/provider-config/provider-config.service.js";
+import { ProviderCredentialValidator } from "./modules/provider-config/provider-credential.validator.js";
+import { TenantProviderClientCache } from "./modules/provider-config/tenant-provider-cache.js";
 import { ProviderRateLimiter } from "./modules/rate-limit/provider-rate-limiter.js";
-import { createRateLimitMiddleware } from "./modules/rate-limit/rate-limit.middleware.js";
+import {
+  createPreAuthRateLimitMiddleware,
+  createRateLimitMiddleware,
+} from "./modules/rate-limit/rate-limit.middleware.js";
 import { RateLimiter } from "./modules/rate-limit/rate-limiter.js";
 import { RedisManager } from "./modules/redis/redis.manager.js";
 import { RequestLogRepository } from "./modules/request-log/request-log.repository.js";
@@ -50,6 +67,7 @@ export interface AppDependencies {
   apiKeyService?: ApiKeyService;
   userRepository?: UserRepository;
   tenantRepository?: TenantRepository;
+  providerConfigService?: ProviderConfigService;
   authService?: AuthService;
   tokenService?: TokenService;
   enableClientRateLimit?: boolean;
@@ -67,7 +85,14 @@ export function createApp(deps: AppDependencies = {}) {
         : { credentials: true, origin: true }
     )
   );
-  app.use(express.json({ limit: "1mb" }));
+  app.use(
+    express.json({
+      limit: "1mb",
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
   app.use(cookieParser());
 
   const redisManager = deps.redisManager ?? new RedisManager();
@@ -107,6 +132,43 @@ export function createApp(deps: AppDependencies = {}) {
   const refreshTokenRepository = new RefreshTokenRepository(databaseService);
   const passwordService = new PasswordService();
   const tokenService = deps.tokenService ?? new TokenService();
+  const encryptionService = new CredentialEncryptionService();
+  const tenantClientCache = new TenantProviderClientCache();
+
+  const providerConfigService =
+    deps.providerConfigService ??
+    new ProviderConfigService(new ProviderConfigRepository(databaseService), {
+      encryptionService,
+      validator: new ProviderCredentialValidator(),
+      clientCache: tenantClientCache,
+      managedKeyResolver: (providerId) => {
+        if (!isProviderConfigured(providerId)) {
+          return null;
+        }
+        switch (providerId) {
+          case "groq":
+            return {
+              apiKey: env.groqApiKey,
+              defaultModel: env.groqDefaultModel,
+            };
+          case "openai":
+            return {
+              apiKey: env.openaiApiKey,
+              defaultModel: env.openaiDefaultModel,
+            };
+          case "gemini":
+            return {
+              apiKey: env.geminiApiKey,
+              defaultModel: env.geminiDefaultModel,
+            };
+          case "anthropic":
+            return {
+              apiKey: env.anthropicApiKey,
+              defaultModel: env.anthropicDefaultModel,
+            };
+        }
+      },
+    });
 
   const authService =
     deps.authService ??
@@ -119,17 +181,37 @@ export function createApp(deps: AppDependencies = {}) {
       tokenService,
     });
 
+  const pricingRepository = new PricingRepository(databaseService);
+  const pricingService = new PricingService(pricingRepository);
+  const planRepository = new PlanRepository(databaseService);
+  const subscriptionService = new SubscriptionService(planRepository);
+
   const chatService =
     deps.chatService ??
     new ChatService(createDefaultProviderRegistry(), {
       cacheService,
       providerRateLimiter,
       usageService,
+      providerConfigService,
+      tenantClientCache,
+      pricingService,
+      freeBetaCaps: {
+        dailyManagedRequestCap: env.billing.dailyManagedRequestCap,
+        monthlyManagedRequestCap: env.billing.monthlyManagedRequestCap,
+      },
     });
 
   const chatController = new ChatController(chatService);
   const authController = new AuthController(authService);
   const apiKeyController = new ApiKeyController(apiKeyService);
+  const providerConfigController = new ProviderConfigController(
+    providerConfigService
+  );
+  const billingController = new BillingController(
+    pricingService,
+    subscriptionService,
+    usageService
+  );
 
   const apiKeyAuthMiddleware = createApiKeyAuthMiddleware({
     enabled: deps.enableApiKeyAuth ?? env.auth.enabled,
@@ -141,6 +223,15 @@ export function createApp(deps: AppDependencies = {}) {
     tokenService,
     userRepository,
     tenantRepository,
+  });
+
+  const preAuthRateLimitMiddleware = createPreAuthRateLimitMiddleware({
+    enabled:
+      (deps.enableClientRateLimit ?? env.rateLimit.enabled) &&
+      (deps.enableApiKeyAuth ?? env.auth.enabled),
+    maxRequests: env.rateLimit.clientMaxRequests * 3,
+    windowSeconds: env.rateLimit.clientWindowSeconds,
+    rateLimiter,
   });
 
   const clientRateLimitMiddleware = createRateLimitMiddleware({
@@ -200,7 +291,22 @@ export function createApp(deps: AppDependencies = {}) {
     })
   );
   app.use(
+    "/api/v1/providers",
+    createProviderConfigRouter({
+      providerConfigController,
+      dashboardAuthMiddleware,
+    })
+  );
+  app.use(
+    "/api/v1/billing",
+    createBillingRouter({
+      billingController,
+      dashboardAuthMiddleware,
+    })
+  );
+  app.use(
     "/api/v1/chat",
+    preAuthRateLimitMiddleware,
     apiKeyAuthMiddleware,
     clientRateLimitMiddleware,
     createChatRouter(chatController)

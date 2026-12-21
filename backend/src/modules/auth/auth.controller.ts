@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { env } from "../../config/env.js";
-import { UnauthorizedError } from "../../utils/errors.js";
+import { ForbiddenError, UnauthorizedError } from "../../utils/errors.js";
 import type { AuthService } from "./auth.service.js";
 import type { AuthenticatedDashboardContext } from "./auth.types.js";
 
@@ -9,7 +9,7 @@ const REFRESH_COOKIE_NAME = "mm_refresh_token";
 function setRefreshCookie(res: Response, refreshToken: string): void {
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "strict",
     secure: env.nodeEnv === "production",
     path: "/api/v1/auth",
     maxAge: env.auth.jwtRefreshTtlDays * 24 * 60 * 60 * 1000,
@@ -19,10 +19,21 @@ function setRefreshCookie(res: Response, refreshToken: string): void {
 function clearRefreshCookie(res: Response): void {
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "strict",
     secure: env.nodeEnv === "production",
     path: "/api/v1/auth",
   });
+}
+
+function verifyCookieOrigin(req: Request): void {
+  const origin = req.header("origin")?.trim();
+  if (!origin) {
+    return;
+  }
+
+  if (env.corsOrigins.length > 0 && !env.corsOrigins.includes(origin)) {
+    throw new ForbiddenError("Cross-origin cookie request rejected.");
+  }
 }
 
 export class AuthController {
@@ -63,6 +74,9 @@ export class AuthController {
       typeof req.cookies?.[REFRESH_COOKIE_NAME] === "string"
         ? req.cookies[REFRESH_COOKIE_NAME]
         : undefined;
+    if (cookieToken) {
+      verifyCookieOrigin(req);
+    }
     const bodyToken =
       typeof req.body?.refreshToken === "string"
         ? req.body.refreshToken
@@ -92,6 +106,9 @@ export class AuthController {
       typeof req.cookies?.[REFRESH_COOKIE_NAME] === "string"
         ? req.cookies[REFRESH_COOKIE_NAME]
         : undefined;
+    if (cookieToken) {
+      verifyCookieOrigin(req);
+    }
     const bodyToken =
       typeof req.body?.refreshToken === "string"
         ? req.body.refreshToken
