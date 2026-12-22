@@ -77,6 +77,7 @@ export interface AppDependencies {
 export function createApp(deps: AppDependencies = {}) {
   const app = express();
 
+  app.set("trust proxy", 1);
   app.use(helmet());
   app.use(
     cors(

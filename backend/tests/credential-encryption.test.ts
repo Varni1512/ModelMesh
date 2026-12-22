@@ -87,4 +87,44 @@ describe("CredentialEncryptionService (AES-256-GCM)", () => {
         })
     ).toThrow(CredentialEncryptionError);
   });
+
+  it("fails safely when masterKey is missing rather than generating an ephemeral key", () => {
+    const unconfigured = new CredentialEncryptionService({
+      currentVersion: "v1",
+      masterKey: "",
+      legacyKeys: {},
+    });
+    expect(unconfigured.isConfigured()).toBe(false);
+    expect(() => unconfigured.encrypt("gsk_test_123")).toThrow(
+      CredentialEncryptionError
+    );
+  });
+
+  it("persists decryption across separate service instances and re-encrypts on rotation", () => {
+    const instance1 = new CredentialEncryptionService({
+      currentVersion: "v1",
+      masterKey: keyV0,
+    });
+    const encryptedV1 = instance1.encrypt("gsk_persistent_key");
+
+    // Simulate backend restart with same persistent key
+    const instance2 = new CredentialEncryptionService({
+      currentVersion: "v1",
+      masterKey: keyV0,
+    });
+    expect(instance2.decrypt(encryptedV1.payload)).toBe("gsk_persistent_key");
+    expect(instance2.needsRotation(encryptedV1.payload)).toBe(false);
+
+    // Rotate to v2 keeping v1 in legacyKeys
+    const rotated = new CredentialEncryptionService({
+      currentVersion: "v2",
+      masterKey: keyV1,
+      legacyKeys: { v1: keyV0 },
+    });
+    expect(rotated.needsRotation(encryptedV1.payload)).toBe(true);
+    const reEncrypted = rotated.reEncrypt(encryptedV1.payload);
+    expect(reEncrypted.version).toBe("v2");
+    expect(rotated.needsRotation(reEncrypted.payload)).toBe(false);
+    expect(rotated.decrypt(reEncrypted.payload)).toBe("gsk_persistent_key");
+  });
 });

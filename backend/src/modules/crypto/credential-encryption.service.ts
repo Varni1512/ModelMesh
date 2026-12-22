@@ -64,16 +64,38 @@ export class CredentialEncryptionService {
     this.currentVersion =
       options.currentVersion ?? env.encryption.keyVersion;
     const rawMaster = options.masterKey ?? env.encryption.masterKey;
-    this.keys.set(this.currentVersion, decodeKeyMaterial(rawMaster));
+    if (rawMaster && rawMaster.trim().length > 0) {
+      this.keys.set(this.currentVersion, decodeKeyMaterial(rawMaster));
+    }
 
     const legacy = options.legacyKeys ?? env.encryption.legacyKeys;
     for (const [version, keyStr] of Object.entries(legacy)) {
-      this.keys.set(version, decodeKeyMaterial(keyStr));
+      if (keyStr && keyStr.trim().length > 0) {
+        this.keys.set(version, decodeKeyMaterial(keyStr));
+      }
     }
+  }
+
+  public isConfigured(): boolean {
+    return this.keys.has(this.currentVersion);
   }
 
   public getCurrentVersion(): string {
     return this.currentVersion;
+  }
+
+  public needsRotation(payload: string): boolean {
+    try {
+      const parsed = JSON.parse(payload) as Partial<EncryptedEnvelope>;
+      return parsed.v !== this.currentVersion;
+    } catch {
+      return false;
+    }
+  }
+
+  public reEncrypt(payload: string): EncryptionResult {
+    const plaintext = this.decrypt(payload);
+    return this.encrypt(plaintext);
   }
 
   public encrypt(plaintext: string): EncryptionResult {
@@ -86,7 +108,7 @@ export class CredentialEncryptionService {
     const key = this.keys.get(this.currentVersion);
     if (!key) {
       throw new CredentialEncryptionError(
-        `Missing encryption key for version '${this.currentVersion}'.`
+        `CREDENTIALS_ENCRYPTION_KEY is not configured for version '${this.currentVersion}'.`
       );
     }
 

@@ -47,6 +47,29 @@ export function createHealthRouter(deps: HealthDependencies = {}): Router {
     });
   });
 
+  router.get("/ready", async (_req, res) => {
+    const [redis, postgres] = await Promise.all([
+      deps.redisManager ? deps.redisManager.checkHealth() : undefined,
+      deps.databaseService ? deps.databaseService.checkHealth() : undefined,
+    ]);
+
+    const postgresReady = !postgres || postgres.status === "connected";
+    const redisReady =
+      !redis || !redis.enabled || redis.status === "connected";
+    const ready = postgresReady && redisReady;
+
+    res.status(ready ? 200 : 503).json({
+      success: ready,
+      ready,
+      timestamp: new Date().toISOString(),
+      services: {
+        api: { status: "healthy" },
+        ...(postgres ? { postgres } : {}),
+        ...(redis ? { redis } : {}),
+      },
+    });
+  });
+
   return router;
 }
 

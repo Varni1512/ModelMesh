@@ -96,11 +96,29 @@ export const env = {
       1
     ),
   },
-  redis: {
-    url: process.env.REDIS_URL?.trim() || "redis://localhost:6379",
-    enabled: parseBoolean(process.env.REDIS_ENABLED, true),
-    connectTimeoutMs: parsePositiveInt(process.env.REDIS_CONNECT_TIMEOUT, 5000),
-  },
+  redis: (() => {
+    const nodeEnv = process.env.NODE_ENV || "development";
+    const enabled = parseBoolean(process.env.REDIS_ENABLED, true);
+    const url =
+      process.env.REDIS_URL?.trim() ||
+      (nodeEnv === "production" ? "" : "redis://localhost:6379");
+
+    if (
+      enabled &&
+      nodeEnv === "production" &&
+      (!url || /localhost|127\.0\.0\.1/i.test(url))
+    ) {
+      throw new Error(
+        "REDIS_URL must be set to a managed Redis host (not localhost) in production when REDIS_ENABLED=true."
+      );
+    }
+
+    return {
+      url,
+      enabled,
+      connectTimeoutMs: parsePositiveInt(process.env.REDIS_CONNECT_TIMEOUT, 5000),
+    };
+  })(),
   rateLimit: {
     enabled: parseBoolean(process.env.RATE_LIMIT_ENABLED, true),
     clientMaxRequests: parsePositiveInt(process.env.CLIENT_RATE_LIMIT_MAX, 60),
@@ -127,17 +145,33 @@ export const env = {
     ttlSeconds: parsePositiveInt(process.env.CACHE_TTL_SECONDS, 300),
     keyVersion: process.env.CACHE_KEY_VERSION?.trim() || "v1",
   },
-  database: {
-    url:
+  database: (() => {
+    const nodeEnv = process.env.NODE_ENV || "development";
+    const url =
       process.env.DATABASE_URL?.trim() ||
-      "postgresql://modelmesh:modelmesh_dev@localhost:5432/modelmesh",
-    poolSize: parsePositiveInt(process.env.DATABASE_POOL_SIZE, 10),
-    connectTimeoutMs: parsePositiveInt(
-      process.env.DATABASE_CONNECT_TIMEOUT,
-      5000
-    ),
-    enabled: parseBoolean(process.env.DATABASE_ENABLED, true),
-  },
+      (nodeEnv === "production"
+        ? ""
+        : "postgresql://modelmesh:modelmesh_dev@localhost:5432/modelmesh");
+
+    if (
+      nodeEnv === "production" &&
+      (!url || /localhost|127\.0\.0\.1/i.test(url))
+    ) {
+      throw new Error(
+        "DATABASE_URL must be set to a managed PostgreSQL host (not localhost) in production."
+      );
+    }
+
+    return {
+      url,
+      poolSize: parsePositiveInt(process.env.DATABASE_POOL_SIZE, 10),
+      connectTimeoutMs: parsePositiveInt(
+        process.env.DATABASE_CONNECT_TIMEOUT,
+        5000
+      ),
+      enabled: parseBoolean(process.env.DATABASE_ENABLED, true),
+    };
+  })(),
   auth: (() => {
     const enabled = parseBoolean(process.env.AUTH_ENABLED, true);
     const nodeEnv = process.env.NODE_ENV || "development";
@@ -179,12 +213,27 @@ export const env = {
         process.env.API_KEY_LAST_USED_UPDATE_INTERVAL_SECONDS,
         300
       ),
+      cookieSameSite: ((): "strict" | "lax" | "none" => {
+        const raw = process.env.COOKIE_SAME_SITE?.trim().toLowerCase();
+        if (raw === "strict" || raw === "lax" || raw === "none") return raw;
+        return nodeEnv === "production" ? "none" : "lax";
+      })(),
     };
   })(),
-  corsOrigins:
-    process.env.CORS_ORIGINS?.split(",")
-      .map((s) => s.trim())
-      .filter(Boolean) || [],
+  corsOrigins: (() => {
+    const nodeEnv = process.env.NODE_ENV || "development";
+    const origins =
+      process.env.CORS_ORIGINS?.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean) || [];
+
+    if (nodeEnv === "production" && origins.length === 0) {
+      throw new Error(
+        "CORS_ORIGINS must be configured with explicit frontend origin(s) in production."
+      );
+    }
+    return origins;
+  })(),
   encryption: (() => {
     const nodeEnv = process.env.NODE_ENV || "development";
     const keyVersion =
@@ -211,9 +260,10 @@ export const env = {
 
     return {
       keyVersion,
-      masterKey: rawKey || randomBytes(32).toString("hex"),
+      masterKey: rawKey,
       hasExplicitMasterKey: rawKey.length > 0,
       legacyKeys,
+      kmsKeyId: process.env.KMS_KEY_ID?.trim() || "",
     };
   })(),
   billing: {

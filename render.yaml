@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: modelmesh-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/v1/health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5001
+      - key: DATABASE_URL
+        fromDatabase:
+          name: modelmesh-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: modelmesh-redis
+          property: connectionString
+      - key: REDIS_ENABLED
+        value: "true"
+      - key: AUTH_ENABLED
+        value: "true"
+      - key: COOKIE_SAME_SITE
+        value: none
+      - key: CORS_ORIGINS
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: CREDENTIALS_ENCRYPTION_KEY
+        sync: false
+      - key: CREDENTIALS_ENCRYPTION_KEY_VERSION
+        value: v1
+      - key: CREDENTIALS_ENCRYPTION_LEGACY_KEYS
+        value: "{}"
+
+  - type: redis
+    name: modelmesh-redis
+    ipAllowList: []
+    plan: free
+
+databases:
+  - name: modelmesh-postgres
+    databaseName: modelmesh
+    user: modelmesh
+    plan: free

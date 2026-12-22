@@ -44,10 +44,12 @@ export class RedisManager {
     this.state = this.config.enabled ? "disconnected" : "disabled";
     this.clientFactory =
       options.clientFactory ??
-      ((cfg) =>
-        createClient({
+      ((cfg) => {
+        const useTls = cfg.url.startsWith("rediss://");
+        return createClient({
           url: cfg.url,
           socket: {
+            ...(useTls ? { tls: true as const, rejectUnauthorized: true } : {}),
             connectTimeout: cfg.connectTimeoutMs,
             reconnectStrategy: (retries) => {
               if (this.shuttingDown) {
@@ -56,7 +58,8 @@ export class RedisManager {
               return Math.min(retries * 500, 5000);
             },
           },
-        }) as unknown as RedisClientLike);
+        }) as unknown as RedisClientLike;
+      });
   }
 
   public getState(): RedisConnectionState {

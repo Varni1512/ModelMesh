@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+/* Retro Neobrutalism (Default) */
+:root {
+  --background: #F8EFD5;
+  --foreground: #354B4B;
+  --card: #FFF8E8;
+  --card-foreground: #354B4B;
+  --popover: #FFF8E8;
+  --popover-foreground: #354B4B;
+  --primary: #627777;
+  --primary-hover: #506565;
+  --primary-foreground: #FFF8E8;
+  --secondary: #F1E5C7;
+  --secondary-foreground: #354B4B;
+  --muted: #F1E5C7;
+  --muted-foreground: #7B827A;
+  --accent: #F1E5C7;
+  --accent-foreground: #354B4B;
+  --destructive: #B66D63;
+  --destructive-foreground: #FFF8E8;
+  --success: #71866C;
+  --warning: #B68B52;
+  --border: #B8AD97;
+  --input: #B8AD97;
+  --input-bg: #FFFDF6;
+  --ring: #627777;
+  --shadow: #B8AD97;
+  --sidebar: #FFF8E8;
+  --sidebar-foreground: #354B4B;
+}
+
+/* Dark Retro (Optional) */
+.dark {
+  --background: #1D2322;
+  --foreground: #EFE6CE;
+  --card: #2A3331;
+  --card-foreground: #EFE6CE;
+  --popover: #2A3331;
+  --popover-foreground: #EFE6CE;
+  --primary: #779191;
+  --primary-hover: #627777;
+  --primary-foreground: #1D2322;
+  --secondary: #252D2C;
+  --secondary-foreground: #EFE6CE;
+  --muted: #252D2C;
+  --muted-foreground: #A8A295;
+  --accent: #252D2C;
+  --accent-foreground: #EFE6CE;
+  --destructive: #C97D73;
+  --destructive-foreground: #1D2322;
+  --success: #849B7E;
+  --warning: #C99D62;
+  --border: #49524C;
+  --input: #49524C;
+  --input-bg: #222928;
+  --ring: #779191;
+  --shadow: #111615;
+  --sidebar: #2A3331;
+  --sidebar-foreground: #EFE6CE;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}

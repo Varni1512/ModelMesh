@@ -9,8 +9,8 @@ const REFRESH_COOKIE_NAME = "mm_refresh_token";
 function setRefreshCookie(res: Response, refreshToken: string): void {
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
     httpOnly: true,
-    sameSite: "strict",
-    secure: env.nodeEnv === "production",
+    sameSite: env.auth.cookieSameSite,
+    secure: env.nodeEnv === "production" || env.auth.cookieSameSite === "none",
     path: "/api/v1/auth",
     maxAge: env.auth.jwtRefreshTtlDays * 24 * 60 * 60 * 1000,
   });
@@ -19,8 +19,8 @@ function setRefreshCookie(res: Response, refreshToken: string): void {
 function clearRefreshCookie(res: Response): void {
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: "strict",
-    secure: env.nodeEnv === "production",
+    sameSite: env.auth.cookieSameSite,
+    secure: env.nodeEnv === "production" || env.auth.cookieSameSite === "none",
     path: "/api/v1/auth",
   });
 }

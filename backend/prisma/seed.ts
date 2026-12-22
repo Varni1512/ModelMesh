@@ -1,6 +1,8 @@
 import { PrismaClient } from "@prisma/client";
+import { PasswordService } from "../src/modules/auth/password.service.js";
 
 const prisma = new PrismaClient();
+const passwordService = new PasswordService();
 
 async function main() {
   const tenant = await prisma.tenant.upsert({
@@ -50,6 +52,65 @@ async function main() {
   }
 
   console.log(`Seeded development tenant '${tenant.slug}' (${tenant.id}).`);
+
+  if (process.env.NODE_ENV !== "production") {
+    const demoTenant = await prisma.tenant.upsert({
+      where: { slug: "modelmesh-demo" },
+      update: {},
+      create: {
+        name: "ModelMesh Demo Workspace",
+        slug: "modelmesh-demo",
+        status: "ACTIVE",
+      },
+    });
+
+    const demoPasswordHash = await passwordService.hash("ModelMesh@Demo2026");
+
+    await prisma.user.upsert({
+      where: {
+        tenantId_email: {
+          tenantId: demoTenant.id,
+          email: "demo@modelmesh.dev",
+        },
+      },
+      update: {
+        passwordHash: demoPasswordHash,
+        role: "OWNER",
+        status: "ACTIVE",
+      },
+      create: {
+        tenantId: demoTenant.id,
+        email: "demo@modelmesh.dev",
+        name: "Demo Owner",
+        role: "OWNER",
+        status: "ACTIVE",
+        passwordHash: demoPasswordHash,
+      },
+    });
+
+    for (const provider of ["GROQ", "OPENAI", "GEMINI", "ANTHROPIC"] as const) {
+      await prisma.providerConfiguration.upsert({
+        where: {
+          tenantId_provider: {
+            tenantId: demoTenant.id,
+            provider,
+          },
+        },
+        update: {},
+        create: {
+          tenantId: demoTenant.id,
+          provider,
+          mode: "MANAGED",
+          encryptedCredentials: null,
+          status: "ACTIVE",
+        },
+      });
+    }
+
+    console.log(`Seeded demo account 'demo@modelmesh.dev' in '${demoTenant.slug}'.`);
+  } else {
+    console.log("Skipping demo account seed in production environment.");
+  }
 
   await prisma.wallet.upsert({
     where: { tenantId: tenant.id },
