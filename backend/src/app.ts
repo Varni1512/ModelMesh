@@ -79,13 +79,53 @@ export function createApp(deps: AppDependencies = {}) {
   const app = express();
 
   app.set("trust proxy", 1);
-  app.use(helmet());
+  app.disable("x-powered-by");
   app.use(
-    cors(
-      env.corsOrigins.length > 0
-        ? { origin: env.corsOrigins, credentials: true }
-        : { credentials: true, origin: true }
-    )
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+      frameguard: { action: "deny" },
+      referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+      hsts:
+        env.nodeEnv === "production"
+          ? { maxAge: 31536000, includeSubDomains: true }
+          : false,
+    })
+  );
+  app.use((_req, res, next) => {
+    res.setHeader(
+      "Permissions-Policy",
+      "camera=(), microphone=(), geolocation=()"
+    );
+    next();
+  });
+
+  const allowedOrigins =
+    env.corsOrigins.length > 0
+      ? env.corsOrigins
+      : env.nodeEnv === "production"
+      ? []
+      : ["http://localhost:5173", "http://127.0.0.1:5173"];
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin) {
+          callback(null, true);
+          return;
+        }
+        if (allowedOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
+      credentials: true,
+    })
   );
   app.use(
     express.json({
@@ -254,6 +294,7 @@ export function createApp(deps: AppDependencies = {}) {
   app.use((req, res, next) => {
     const requestId = uuidv4();
     res.locals.requestId = requestId;
+    res.setHeader("X-Request-Id", requestId);
     const startTime = performance.now();
 
     res.on("finish", () => {

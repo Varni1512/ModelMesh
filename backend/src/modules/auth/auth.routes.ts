@@ -62,9 +62,54 @@ export function createAuthRouter(options: AuthRouterOptions): Router {
     next();
   };
 
-  router.post("/register", options.authController.register);
+  const ipRateLimit = (
+    prefix: string,
+    max: number,
+    windowSeconds: number,
+    message: string
+  ) => {
+    return async (
+      req: Request,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      if (!options.rateLimiter) {
+        next();
+        return;
+      }
+      const ip = req.ip?.trim() || "unknown";
+      const result = await options.rateLimiter.consume(
+        `rl:${prefix}:${ip}`,
+        max,
+        windowSeconds
+      );
+      res.setHeader("RateLimit-Limit", String(result.limit));
+      res.setHeader("RateLimit-Remaining", String(result.remaining));
+      res.setHeader("RateLimit-Reset", String(result.resetAfterSeconds));
+      if (!result.allowed) {
+        next(new ClientRateLimitError(message));
+        return;
+      }
+      next();
+    };
+  };
+
+  const registerRateLimit = ipRateLimit(
+    "register",
+    10,
+    60,
+    "Too many registration attempts. Please try again later."
+  );
+  const refreshRateLimit = ipRateLimit(
+    "refresh",
+    30,
+    60,
+    "Too many token refresh attempts. Please try again later."
+  );
+
+  router.post("/register", registerRateLimit, options.authController.register);
   router.post("/login", loginRateLimit, options.authController.login);
-  router.post("/refresh", options.authController.refresh);
+  router.post("/refresh", refreshRateLimit, options.authController.refresh);
   router.post("/logout", options.authController.logout);
   router.get(
     "/me",

@@ -63,6 +63,7 @@ export class CacheService {
     const payload = {
       version: this.config.keyVersion,
       tenantId: request.tenantId ?? request.clientId ?? "unauthenticated",
+      accountMode: request.accountMode ?? "MANAGED",
       provider: request.provider,
       model: request.model ?? "default",
       messages: request.messages.map((m) => ({

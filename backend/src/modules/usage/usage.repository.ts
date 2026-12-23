@@ -104,10 +104,11 @@ export class UsageRepository {
     filters: UsageFilterOptions = {}
   ): Promise<UsageRecordEntry[]> {
     const client = this.requireClient();
+    const safeLimit = Math.min(Math.max(1, filters.limit ?? 100), 500);
     return client.usageRecord.findMany({
       where: this.buildWhereClause(tenantId, filters),
       orderBy: { createdAt: "desc" },
-      take: filters.limit ?? 100,
+      take: safeLimit,
     });
   }
 

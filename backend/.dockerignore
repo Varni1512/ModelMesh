@@ -1,0 +1,10 @@
+node_modules
+dist
+tests
+scripts
+coverage
+.env
+.env.*
+.git
+.DS_Store
+*.log

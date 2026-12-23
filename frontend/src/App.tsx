@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
@@ -8,14 +9,25 @@ import {
   PublicOnlyRoute,
 } from "@/components/protected-route";
 import { ThemeProvider } from "@/components/theme-provider";
-import { UsageAnalyticsPage } from "@/pages/analytics";
 import { ApiKeysPage } from "@/pages/api-keys";
-import { DocsPage } from "@/pages/docs";
 import { LoginPage } from "@/pages/login";
-import { ProvidersPage } from "@/pages/providers";
 import { RegisterPage } from "@/pages/register";
-import { SelectModePage } from "@/pages/select-mode";
-import { SettingsPage } from "@/pages/settings";
+
+const UsageAnalyticsPage = lazy(() =>
+  import("@/pages/analytics").then((m) => ({ default: m.UsageAnalyticsPage }))
+);
+const DocsPage = lazy(() =>
+  import("@/pages/docs").then((m) => ({ default: m.DocsPage }))
+);
+const ProvidersPage = lazy(() =>
+  import("@/pages/providers").then((m) => ({ default: m.ProvidersPage }))
+);
+const SelectModePage = lazy(() =>
+  import("@/pages/select-mode").then((m) => ({ default: m.SelectModePage }))
+);
+const SettingsPage = lazy(() =>
+  import("@/pages/settings").then((m) => ({ default: m.SettingsPage }))
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,7 +41,14 @@ const queryClient = new QueryClient({
 
 export function AppRoutes() {
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
+          Loading...
+        </div>
+      }
+    >
+      <Routes>
       <Route
         path="/login"
         element={
@@ -97,7 +116,8 @@ export function AppRoutes() {
         }
       />
       <Route path="*" element={<Navigate to="/api-keys" replace />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
 
