@@ -58,6 +58,7 @@ export interface RecordUsageInput {
 export interface UsageFilterOptions {
   provider?: ProviderType;
   model?: string;
+  executionMode?: ProviderMode;
   startDate?: Date;
   endDate?: Date;
   limit?: number;

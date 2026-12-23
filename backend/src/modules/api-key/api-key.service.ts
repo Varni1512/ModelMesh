@@ -5,6 +5,7 @@ import type { ApiKeyRepository } from "./api-key.repository.js";
 import type {
   ApiKeyAllowedModels,
   ApiKeyMetadata,
+  ApiKeyMode,
   ApiKeyRecord,
   ApiKeyRoutingStrategy,
   CreateApiKeyInput,
@@ -41,6 +42,7 @@ const createApiKeySchema = z.object({
   environment: z.enum(["live", "dev"]).optional(),
   allowedModels: allowedModelsSchema.nullable().optional(),
   defaultRoutingStrategy: apiKeyRoutingStrategySchema.optional().default("balanced"),
+  mode: z.enum(["BYOK", "MANAGED"]).optional().default("MANAGED"),
   expiresAt: z.date().nullable().optional(),
 });
 
@@ -105,6 +107,7 @@ export function toApiKeyMetadata(record: ApiKeyRecord): ApiKeyMetadata {
     defaultRoutingStrategy: normalizeRoutingStrategy(
       record.defaultRoutingStrategy
     ),
+    mode: record.mode ?? "MANAGED",
     lastUsedAt: record.lastUsedAt,
     expiresAt: record.expiresAt,
     revokedAt: record.revokedAt,
@@ -152,6 +155,7 @@ export class ApiKeyService {
       keyHash,
       allowedModels: parsed.data.allowedModels ?? null,
       defaultRoutingStrategy: parsed.data.defaultRoutingStrategy,
+      mode: parsed.data.mode,
       expiresAt: parsed.data.expiresAt ?? null,
     });
 
@@ -172,8 +176,11 @@ export class ApiKeyService {
     return toApiKeyMetadata(record);
   }
 
-  public async listKeysByTenant(tenantId: string): Promise<ApiKeyMetadata[]> {
-    const records = await this.apiKeyRepository.findByTenant(tenantId);
+  public async listKeysByTenant(
+    tenantId: string,
+    mode?: ApiKeyMode
+  ): Promise<ApiKeyMetadata[]> {
+    const records = await this.apiKeyRepository.findByTenant(tenantId, mode);
     return records.map(toApiKeyMetadata);
   }
 
@@ -267,6 +274,7 @@ export class ApiKeyService {
       defaultRoutingStrategy: normalizeRoutingStrategy(
         existing.defaultRoutingStrategy
       ),
+      mode: existing.mode ?? "MANAGED",
       expiresAt: existing.expiresAt,
     });
 

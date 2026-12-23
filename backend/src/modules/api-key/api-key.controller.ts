@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { UnauthorizedError, ValidationError } from "../../utils/errors.js";
 import type { AuthenticatedDashboardContext } from "../auth/auth.types.js";
+import type { TenantRepository } from "../tenant/tenant.repository.js";
 import type { ApiKeyService } from "./api-key.service.js";
 
 import {
@@ -43,7 +44,18 @@ function requireDashboardAuth(res: Response): AuthenticatedDashboardContext {
 }
 
 export class ApiKeyController {
-  constructor(private readonly apiKeyService: ApiKeyService) {}
+  constructor(
+    private readonly apiKeyService: ApiKeyService,
+    private readonly tenantRepository?: TenantRepository
+  ) {}
+
+  private async resolveTenantMode(
+    tenantId: string
+  ): Promise<"BYOK" | "MANAGED" | undefined> {
+    if (!this.tenantRepository) return undefined;
+    const tenant = await this.tenantRepository.findById(tenantId);
+    return tenant?.accountMode ?? undefined;
+  }
 
   public create = async (req: Request, res: Response): Promise<void> => {
     const auth = requireDashboardAuth(res);
@@ -58,12 +70,15 @@ export class ApiKeyController {
       );
     }
 
+    const mode = (await this.resolveTenantMode(auth.tenantId)) ?? "MANAGED";
+
     const result = await this.apiKeyService.createApiKey({
       tenantId: auth.tenantId,
       name: parsed.data.name,
       environment: parsed.data.environment,
       allowedModels: parsed.data.allowedModels ?? null,
       defaultRoutingStrategy: parsed.data.defaultRoutingStrategy,
+      mode,
       expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
     });
 
@@ -75,7 +90,8 @@ export class ApiKeyController {
 
   public list = async (_req: Request, res: Response): Promise<void> => {
     const auth = requireDashboardAuth(res);
-    const keys = await this.apiKeyService.listKeysByTenant(auth.tenantId);
+    const mode = await this.resolveTenantMode(auth.tenantId);
+    const keys = await this.apiKeyService.listKeysByTenant(auth.tenantId, mode);
 
     res.status(200).json({
       success: true,

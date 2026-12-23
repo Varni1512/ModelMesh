@@ -178,17 +178,19 @@ model ApiKey {
   keyPrefix     String    @db.VarChar(24)
   keyHash                String    @unique @db.VarChar(128)
   allowedModels          Json?
-  defaultRoutingStrategy String    @default("balanced") @db.VarChar(48)
-  lastUsedAt             DateTime? @db.Timestamptz
-  expiresAt     DateTime? @db.Timestamptz
-  revokedAt     DateTime? @db.Timestamptz
-  createdAt     DateTime  @default(now()) @db.Timestamptz
+  defaultRoutingStrategy String       @default("balanced") @db.VarChar(48)
+  mode                   ProviderMode @default(MANAGED)
+  lastUsedAt             DateTime?    @db.Timestamptz
+  expiresAt              DateTime?    @db.Timestamptz
+  revokedAt              DateTime?    @db.Timestamptz
+  createdAt              DateTime     @default(now()) @db.Timestamptz
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   usageRecords UsageRecord[]
 
   @@unique([id, tenantId])
   @@index([tenantId])
+  @@index([tenantId, mode])
   @@index([keyPrefix])
   @@map("api_keys")
 }

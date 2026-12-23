@@ -251,7 +251,7 @@ export function createApp(deps: AppDependencies = {}) {
 
   const chatController = new ChatController(chatService);
   const authController = new AuthController(authService);
-  const apiKeyController = new ApiKeyController(apiKeyService);
+  const apiKeyController = new ApiKeyController(apiKeyService, tenantRepository);
   const providerConfigController = new ProviderConfigController(
     providerConfigService,
     tenantRepository
@@ -260,7 +260,8 @@ export function createApp(deps: AppDependencies = {}) {
     pricingService,
     subscriptionService,
     usageService,
-    managedQuotaService
+    managedQuotaService,
+    tenantRepository
   );
 
   const apiKeyAuthMiddleware = createApiKeyAuthMiddleware({

@@ -63,7 +63,7 @@ export function SelectModePage() {
             Choose how you want to use ModelMesh
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            You can switch modes later from Account Settings at any time.
+            You can switch modes later from the user menu at any time.
           </p>
         </div>
 

@@ -1,8 +1,9 @@
-import type { ProviderType } from "@prisma/client";
+import type { ProviderMode, ProviderType } from "@prisma/client";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { UnauthorizedError, ValidationError } from "../../utils/errors.js";
 import type { AuthenticatedDashboardContext } from "../auth/auth.types.js";
+import type { TenantRepository } from "../tenant/tenant.repository.js";
 import type { ManagedQuotaService } from "../usage/managed-quota.service.js";
 import type { UsageService } from "../usage/usage.service.js";
 import type { PricingService } from "./pricing.service.js";
@@ -34,8 +35,17 @@ export class BillingController {
     private readonly pricingService: PricingService,
     private readonly subscriptionService: SubscriptionService,
     private readonly usageService?: UsageService,
-    private readonly managedQuotaService?: ManagedQuotaService
+    private readonly managedQuotaService?: ManagedQuotaService,
+    private readonly tenantRepository?: TenantRepository
   ) {}
+
+  private async resolveAccountMode(
+    tenantId: string
+  ): Promise<ProviderMode | undefined> {
+    if (!this.tenantRepository) return undefined;
+    const tenant = await this.tenantRepository.findById(tenantId);
+    return tenant?.accountMode ?? undefined;
+  }
 
   public getWallet = async (_req: Request, res: Response): Promise<void> => {
     const auth = requireDashboardAuth(res);
@@ -105,9 +115,11 @@ export class BillingController {
       );
     }
 
+    const executionMode = await this.resolveAccountMode(auth.tenantId);
     const records = await this.usageService.getTenantUsage(auth.tenantId, {
       provider: parsed.data.provider as ProviderType | undefined,
       model: parsed.data.model,
+      executionMode,
       limit: parsed.data.limit,
     });
 
@@ -131,7 +143,10 @@ export class BillingController {
       return;
     }
 
-    const summary = await this.usageService.getTenantUsageSummary(auth.tenantId);
+    const executionMode = await this.resolveAccountMode(auth.tenantId);
+    const summary = await this.usageService.getTenantUsageSummary(auth.tenantId, {
+      executionMode,
+    });
     res.status(200).json({
       success: true,
       data: { summary },

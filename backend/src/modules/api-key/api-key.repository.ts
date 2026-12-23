@@ -3,6 +3,7 @@ import { DatabaseUnavailableError, NotFoundError } from "../../utils/errors.js";
 import type { DatabaseService } from "../database/database.service.js";
 import type {
   ApiKeyAllowedModels,
+  ApiKeyMode,
   ApiKeyRecord,
   ApiKeyRoutingStrategy,
 } from "./api-key.types.js";
@@ -14,6 +15,7 @@ export interface PersistApiKeyData {
   keyHash: string;
   allowedModels?: ApiKeyAllowedModels | null;
   defaultRoutingStrategy?: ApiKeyRoutingStrategy;
+  mode?: ApiKeyMode;
   expiresAt?: Date | null;
 }
 
@@ -52,6 +54,7 @@ export class ApiKeyRepository {
         ...(data.defaultRoutingStrategy !== undefined
           ? { defaultRoutingStrategy: data.defaultRoutingStrategy }
           : {}),
+        ...(data.mode !== undefined ? { mode: data.mode } : {}),
         expiresAt: data.expiresAt ?? null,
       },
     });
@@ -67,10 +70,16 @@ export class ApiKeyRepository {
     });
   }
 
-  public async findByTenant(tenantId: string): Promise<ApiKeyRecord[]> {
+  public async findByTenant(
+    tenantId: string,
+    mode?: ApiKeyMode
+  ): Promise<ApiKeyRecord[]> {
     const client = this.requireClient();
     return client.apiKey.findMany({
-      where: { tenantId },
+      where: {
+        tenantId,
+        ...(mode ? { mode } : {}),
+      },
       orderBy: { createdAt: "desc" },
     });
   }
@@ -220,6 +229,7 @@ export class ApiKeyRepository {
               : (existing.allowedModels as Prisma.InputJsonValue),
           defaultRoutingStrategy:
             newKeyData.defaultRoutingStrategy ?? existing.defaultRoutingStrategy ?? "balanced",
+          mode: newKeyData.mode ?? existing.mode ?? "MANAGED",
           expiresAt: newKeyData.expiresAt ?? existing.expiresAt,
         },
       });

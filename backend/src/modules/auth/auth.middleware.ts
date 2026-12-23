@@ -90,6 +90,19 @@ export function createApiKeyAuthMiddleware(
         return;
       }
 
+      if (
+        record.tenant.accountMode &&
+        record.mode &&
+        record.mode !== record.tenant.accountMode
+      ) {
+        next(
+          new ForbiddenError(
+            `API key was created for ${record.mode} mode, but this workspace is currently in ${record.tenant.accountMode} mode.`
+          )
+        );
+        return;
+      }
+
       const authContext: AuthenticatedGatewayContext = {
         authenticationType: "api_key",
         tenantId: record.tenantId,

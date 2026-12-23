@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowLeftRight,
   BarChart3,
   BookOpen,
   ChevronLeft,
@@ -9,7 +10,6 @@ import {
   LogOut,
   Menu,
   Moon,
-  Settings,
   Sun,
   User,
   X,
@@ -27,7 +27,6 @@ const PAGE_TITLES: Record<string, string> = {
   "/analytics": "Usage & Analytics",
   "/docs": "Documentation",
   "/providers": "Provider Settings",
-  "/settings": "Account & Settings",
 };
 
 export function DashboardLayout({ children }: { children: ReactNode }) {
@@ -265,12 +264,12 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
                     type="button"
                     onClick={() => {
                       setProfileOpen(false);
-                      navigate("/settings");
+                      navigate("/select-mode");
                     }}
                     className="mt-1 flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-secondary cursor-pointer"
                   >
-                    <Settings className="h-3.5 w-3.5" />
-                    Account &amp; Settings
+                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                    Switch Mode
                   </button>
                   <button
                     type="button"

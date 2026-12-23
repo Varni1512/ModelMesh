@@ -93,6 +93,9 @@ export class UsageRepository {
       tenantId,
       ...(filters.provider ? { provider: filters.provider } : {}),
       ...(filters.model ? { model: filters.model } : {}),
+      ...(filters.executionMode
+        ? { executionMode: filters.executionMode }
+        : {}),
       ...(filters.startDate || filters.endDate
         ? { createdAt: createdAtFilter }
         : {}),

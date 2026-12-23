@@ -9,6 +9,8 @@ export type ApiKeyRoutingStrategy =
   | "availability_optimized"
   | "explicit";
 
+export type ApiKeyMode = "BYOK" | "MANAGED";
+
 export interface ApiKeyRecord {
   id: string;
   tenantId: string;
@@ -17,6 +19,7 @@ export interface ApiKeyRecord {
   keyHash: string;
   allowedModels?: unknown;
   defaultRoutingStrategy?: string;
+  mode?: ApiKeyMode;
   lastUsedAt: Date | null;
   expiresAt: Date | null;
   revokedAt: Date | null;
@@ -30,6 +33,7 @@ export interface ApiKeyMetadata {
   keyPrefix: string;
   allowedModels: ApiKeyAllowedModels | null;
   defaultRoutingStrategy: ApiKeyRoutingStrategy;
+  mode: ApiKeyMode;
   lastUsedAt: Date | null;
   expiresAt: Date | null;
   revokedAt: Date | null;
@@ -42,6 +46,7 @@ export interface CreateApiKeyInput {
   environment?: "live" | "dev";
   allowedModels?: ApiKeyAllowedModels | null;
   defaultRoutingStrategy?: ApiKeyRoutingStrategy;
+  mode?: ApiKeyMode;
   expiresAt?: Date | null;
 }
 

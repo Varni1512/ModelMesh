@@ -205,16 +205,16 @@ export function ProvidersPage() {
         <CardContent className="space-y-4 text-xs">
           <p className="text-muted-foreground">
             In Admin Managed mode, ModelMesh uses server-side Groq and Google
-            Gemini credentials. Switch to BYOK mode in Settings if you want to
-            connect your own provider keys.
+            Gemini credentials. Switch to BYOK mode if you want to connect your
+            own provider keys.
           </p>
           <div className="flex gap-2">
             <Link to="/api-keys">
               <Button size="sm">Go to API Key Creation</Button>
             </Link>
-            <Link to="/settings">
+            <Link to="/select-mode">
               <Button variant="outline" size="sm">
-                Switch Mode in Settings
+                Switch Mode
               </Button>
             </Link>
           </div>

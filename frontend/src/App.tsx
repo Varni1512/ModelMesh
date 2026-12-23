@@ -25,9 +25,6 @@ const ProvidersPage = lazy(() =>
 const SelectModePage = lazy(() =>
   import("@/pages/select-mode").then((m) => ({ default: m.SelectModePage }))
 );
-const SettingsPage = lazy(() =>
-  import("@/pages/settings").then((m) => ({ default: m.SettingsPage }))
-);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -101,16 +98,6 @@ export function AppRoutes() {
           <ProtectedRoute>
             <DashboardLayout>
               <ProvidersPage />
-            </DashboardLayout>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/settings"
-        element={
-          <ProtectedRoute>
-            <DashboardLayout>
-              <SettingsPage />
             </DashboardLayout>
           </ProtectedRoute>
         }
