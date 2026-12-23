@@ -1,48 +1,33 @@
 import {
   Activity,
   BarChart3,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Cpu,
   KeyRound,
-  LayoutDashboard,
   LogOut,
   Menu,
-  Monitor,
   Moon,
-  ScrollText,
   Settings,
   Sun,
-  Terminal,
   User,
   X,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
-import { useTheme, type Theme } from "@/components/theme-provider";
+import { useTheme } from "@/components/theme-provider";
 import { Badge } from "@/components/ui/badge";
 import { authApi } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth.store";
 
-const NAV_ITEMS = [
-  { to: "/overview", label: "Overview", icon: LayoutDashboard },
-  { to: "/playground", label: "Playground", icon: Terminal },
-  { to: "/api-keys", label: "API Keys", icon: KeyRound },
-  { to: "/providers", label: "Providers", icon: Cpu },
-  { to: "/analytics", label: "Usage & Analytics", icon: BarChart3 },
-  { to: "/logs", label: "Request Logs", icon: ScrollText },
-  { to: "/settings", label: "Settings", icon: Settings },
-] as const;
-
 const PAGE_TITLES: Record<string, string> = {
-  "/overview": "Overview",
-  "/playground": "API Playground",
-  "/api-keys": "API Keys",
-  "/providers": "Providers",
+  "/api-keys": "API Key Creation",
   "/analytics": "Usage & Analytics",
-  "/logs": "Request Logs",
-  "/settings": "Settings",
+  "/docs": "Documentation",
+  "/providers": "Provider Settings",
+  "/settings": "Account & Settings",
 };
 
 export function DashboardLayout({ children }: { children: ReactNode }) {
@@ -57,7 +42,22 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
   const tenant = useAuthStore((s) => s.tenant);
   const clearSession = useAuthStore((s) => s.clearSession);
 
-  const pageTitle = PAGE_TITLES[location.pathname] ?? "Dashboard";
+  const accountMode = tenant?.accountMode ?? null;
+  const pageTitle = PAGE_TITLES[location.pathname] ?? "ModelMesh";
+
+  const navItems: Array<{
+    to: string;
+    label: string;
+    icon: typeof KeyRound;
+    newTab?: boolean;
+  }> = [
+    { to: "/api-keys", label: "API Key Creation", icon: KeyRound },
+    { to: "/analytics", label: "Usage & Analytics", icon: BarChart3 },
+    { to: "/docs", label: "Documentation", icon: BookOpen, newTab: true },
+    ...(accountMode === "BYOK"
+      ? [{ to: "/providers", label: "Provider Settings", icon: Cpu }]
+      : []),
+  ];
 
   const handleLogout = async () => {
     try {
@@ -71,16 +71,14 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
   };
 
   const cycleTheme = () => {
-    const order: Theme[] = ["light", "dark", "system"];
-    const next = order[(order.indexOf(theme) + 1) % order.length];
-    setTheme(next);
+    setTheme(theme === "light" ? "dark" : "light");
   };
 
-  const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+  const ThemeIcon = theme === "dark" ? Moon : Sun;
 
   const sidebarContent = (isMobile = false) => (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex h-14 items-center justify-between border-b border-border px-4">
+      <div className="flex h-14 items-center justify-between border-b-2 border-border px-4">
         <div className="flex items-center gap-2.5 overflow-hidden">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <Activity className="h-4 w-4" />
@@ -117,10 +115,12 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
       </div>
 
       <nav className="flex-1 space-y-1 p-2.5" aria-label="Primary navigation">
-        {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+        {navItems.map(({ to, label, icon: Icon, newTab }) => (
           <NavLink
             key={to}
             to={to}
+            target={newTab ? "_blank" : undefined}
+            rel={newTab ? "noopener noreferrer" : undefined}
             onClick={() => {
               if (isMobile) setMobileOpen(false);
             }}
@@ -146,12 +146,14 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
           <div className="rounded-md border border-border bg-muted/40 p-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-foreground">
-                Free Beta
+                {accountMode === "BYOK" ? "BYOK Mode" : "Admin Managed"}
               </span>
-              <Badge variant="default">ACTIVE</Badge>
+              <Badge variant="default">FREE BETA</Badge>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              No payment required. Managed caps &amp; BYOK active.
+              {accountMode === "BYOK"
+                ? "Using your own encrypted provider API keys."
+                : "15 successful requests / 24h free quota."}
             </p>
           </div>
         </div>
@@ -178,7 +180,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
             className="fixed inset-0 bg-black/40"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 w-64 border-r border-border bg-sidebar">
+          <aside className="relative z-10 w-64 border-r-2 border-border bg-sidebar">
             {sidebarContent(true)}
           </aside>
         </div>
@@ -206,7 +208,12 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5">
-            <Badge variant="default" className="hidden sm:inline-flex">
+            {accountMode && (
+              <Badge variant="secondary" className="hidden sm:inline-flex">
+                {accountMode}
+              </Badge>
+            )}
+            <Badge variant="default" className="hidden md:inline-flex">
               FREE BETA
             </Badge>
 
@@ -214,12 +221,12 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
               type="button"
               onClick={cycleTheme}
               aria-label={`Switch theme (current: ${theme})`}
-              title={`Theme: ${theme === "light" ? "Retro Neobrutalism" : theme === "dark" ? "Dark Retro" : "System"}`}
+              title={`Theme: ${theme === "light" ? "Light" : "Dark"}`}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground shadow-[2px_2px_0px_0px_var(--shadow)] hover:bg-secondary cursor-pointer"
             >
               <ThemeIcon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
-                {theme === "light" ? "Retro" : theme === "dark" ? "Dark Retro" : "System"}
+                {theme === "light" ? "Light" : "Dark"}
               </span>
             </button>
 
@@ -228,9 +235,9 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => setProfileOpen((o) => !o)}
                 aria-label="User menu"
-                className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs hover:bg-muted cursor-pointer"
+                className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs shadow-[2px_2px_0px_0px_var(--shadow)] hover:bg-secondary cursor-pointer"
               >
-                <div className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <div className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-primary">
                   <User className="h-3 w-3" />
                 </div>
                 <span className="hidden max-w-[140px] truncate font-medium sm:inline">
@@ -240,7 +247,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
 
               {profileOpen && (
                 <div
-                  className="absolute right-0 mt-1.5 w-56 rounded-md border border-border bg-card p-1.5 shadow-sm"
+                  className="absolute right-0 mt-1.5 w-56 rounded-md border-2 border-border bg-card p-1.5 shadow-[3px_3px_0px_0px_var(--shadow)]"
                   onMouseLeave={() => setProfileOpen(false)}
                 >
                   <div className="border-b border-border px-2.5 py-2">
@@ -251,7 +258,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
                       {user?.email}
                     </p>
                     <p className="mt-1 text-[11px] font-medium text-primary">
-                      Role: {user?.role}
+                      Role: {user?.role} · Mode: {accountMode ?? "Unset"}
                     </p>
                   </div>
                   <button
@@ -260,10 +267,10 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
                       setProfileOpen(false);
                       navigate("/settings");
                     }}
-                    className="mt-1 flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-muted cursor-pointer"
+                    className="mt-1 flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-secondary cursor-pointer"
                   >
                     <Settings className="h-3.5 w-3.5" />
-                    Settings
+                    Account &amp; Settings
                   </button>
                   <button
                     type="button"

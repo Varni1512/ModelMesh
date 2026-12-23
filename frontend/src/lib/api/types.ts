@@ -19,11 +19,14 @@ export interface UserDto {
   updatedAt?: string;
 }
 
+export type AccountMode = "BYOK" | "MANAGED";
+
 export interface TenantDto {
   id: string;
   name: string;
   slug: string;
-  status: string;
+  status?: string;
+  accountMode: AccountMode | null;
   createdAt?: string;
 }
 
@@ -34,16 +37,61 @@ export interface AuthResponseData {
   tenant: TenantDto;
 }
 
+export type ApiKeyAllowedModels = Partial<
+  Record<"groq" | "gemini" | "openai" | "anthropic", string[]>
+>;
+
+export type RoutingStrategyType =
+  | "balanced"
+  | "cost_optimized"
+  | "latency_optimized"
+  | "availability_optimized"
+  | "explicit";
+
 export interface ApiKeyDto {
   id: string;
   tenantId: string;
   name: string;
   keyPrefix: string;
+  allowedModels?: ApiKeyAllowedModels | null;
+  defaultRoutingStrategy?: RoutingStrategyType;
   status?: "ACTIVE" | "REVOKED" | "EXPIRED";
   lastUsedAt: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
   createdAt: string;
+}
+
+export interface CatalogModelDto {
+  modelId: string;
+  displayName: string;
+  maxContextWindow: number;
+  maxOutputTokens: number;
+  capabilities: string[];
+}
+
+export interface CatalogProviderDto {
+  provider: "groq" | "gemini" | "openai" | "anthropic";
+  displayName: string;
+  operational: boolean;
+  availableInManaged: boolean;
+  hasCredentials: boolean;
+  credentialStatus: string;
+  status: string;
+  models: CatalogModelDto[];
+}
+
+export interface ProviderCatalogDto {
+  accountMode: AccountMode | null;
+  providers: CatalogProviderDto[];
+}
+
+export interface ManagedQuotaDto {
+  limit: number;
+  used: number;
+  remaining: number;
+  windowHours: number;
+  resetsAt: string;
 }
 
 export interface CreateApiKeyResponse {

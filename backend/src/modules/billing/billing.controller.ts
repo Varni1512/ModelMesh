@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { UnauthorizedError, ValidationError } from "../../utils/errors.js";
 import type { AuthenticatedDashboardContext } from "../auth/auth.types.js";
+import type { ManagedQuotaService } from "../usage/managed-quota.service.js";
 import type { UsageService } from "../usage/usage.service.js";
 import type { PricingService } from "./pricing.service.js";
 import type { SubscriptionService } from "./subscription.service.js";
@@ -32,7 +33,8 @@ export class BillingController {
   constructor(
     private readonly pricingService: PricingService,
     private readonly subscriptionService: SubscriptionService,
-    private readonly usageService?: UsageService
+    private readonly usageService?: UsageService,
+    private readonly managedQuotaService?: ManagedQuotaService
   ) {}
 
   public getWallet = async (_req: Request, res: Response): Promise<void> => {
@@ -133,6 +135,31 @@ export class BillingController {
     res.status(200).json({
       success: true,
       data: { summary },
+    });
+  };
+
+  public getManagedQuota = async (_req: Request, res: Response): Promise<void> => {
+    const auth = requireDashboardAuth(res);
+    if (!this.managedQuotaService) {
+      res.status(200).json({
+        success: true,
+        data: {
+          quota: {
+            limit: 15,
+            used: 0,
+            remaining: 15,
+            windowHours: 24,
+            resetsAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          },
+        },
+      });
+      return;
+    }
+
+    const quota = await this.managedQuotaService.getQuotaStatus(auth.tenantId);
+    res.status(200).json({
+      success: true,
+      data: { quota },
     });
   };
 }

@@ -6,25 +6,16 @@ import {
   type ReactNode,
 } from "react";
 
-export type Theme = "light" | "dark" | "system";
+export type Theme = "light" | "dark";
 
 interface ThemeContextValue {
   theme: Theme;
-  resolvedTheme: "light" | "dark";
+  resolvedTheme: Theme;
   setTheme: (theme: Theme) => void;
 }
 
 const STORAGE_KEY = "modelmesh_theme";
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
-
-function getSystemTheme(): "light" | "dark" {
-  if (typeof window === "undefined" || !window.matchMedia) {
-    return "light";
-  }
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
-}
 
 export function ThemeProvider({
   children,
@@ -36,23 +27,13 @@ export function ThemeProvider({
   const [theme, setThemeState] = useState<Theme>(() => {
     if (typeof window === "undefined") return defaultTheme;
     const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved === "light" || saved === "dark" || saved === "system") {
+    if (saved === "light" || saved === "dark") {
       return saved;
     }
     return defaultTheme;
   });
 
-  const [systemTheme, setSystemTheme] = useState<"light" | "dark">(getSystemTheme);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const listener = () => setSystemTheme(media.matches ? "dark" : "light");
-    media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
-  }, []);
-
-  const resolvedTheme = theme === "system" ? systemTheme : theme;
+  const resolvedTheme: Theme = theme;
 
   useEffect(() => {
     const root = document.documentElement;

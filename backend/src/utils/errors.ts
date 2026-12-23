@@ -131,6 +131,22 @@ export class ProviderBadRequestError extends AppError {
   }
 }
 
+export class ProviderModelUnavailableError extends AppError {
+  public readonly providerId: string;
+  public readonly modelId?: string;
+
+  constructor(provider: string, model?: string, message?: string) {
+    super(
+      message ||
+        `Requested model${model ? ` '${model}'` : ""} was not found or is not accessible on '${provider}'.`,
+      400,
+      "PROVIDER_MODEL_UNAVAILABLE"
+    );
+    this.providerId = provider;
+    this.modelId = model;
+  }
+}
+
 export class ProviderServiceError extends AppError {
   constructor(provider: string) {
     super(

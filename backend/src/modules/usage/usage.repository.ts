@@ -174,4 +174,19 @@ export class UsageRepository {
       },
     });
   }
+
+  public async countManagedSuccessSince(
+    tenantId: string,
+    since: Date
+  ): Promise<number> {
+    const client = this.requireClient();
+    return client.usageRecord.count({
+      where: {
+        tenantId,
+        executionMode: "MANAGED",
+        status: "SUCCESS",
+        createdAt: { gte: since },
+      },
+    });
+  }
 }

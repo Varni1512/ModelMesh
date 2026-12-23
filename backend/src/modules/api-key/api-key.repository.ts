@@ -1,13 +1,19 @@
-import type { PrismaClient, TenantStatus } from "@prisma/client";
+import { Prisma, type PrismaClient, type ProviderMode, type TenantStatus } from "@prisma/client";
 import { DatabaseUnavailableError, NotFoundError } from "../../utils/errors.js";
 import type { DatabaseService } from "../database/database.service.js";
-import type { ApiKeyRecord } from "./api-key.types.js";
+import type {
+  ApiKeyAllowedModels,
+  ApiKeyRecord,
+  ApiKeyRoutingStrategy,
+} from "./api-key.types.js";
 
 export interface PersistApiKeyData {
   tenantId: string;
   name: string;
   keyPrefix: string;
   keyHash: string;
+  allowedModels?: ApiKeyAllowedModels | null;
+  defaultRoutingStrategy?: ApiKeyRoutingStrategy;
   expiresAt?: Date | null;
 }
 
@@ -16,6 +22,7 @@ export interface ApiKeyWithTenant extends ApiKeyRecord {
     id: string;
     slug: string;
     status: TenantStatus;
+    accountMode: ProviderMode | null;
   };
 }
 
@@ -38,6 +45,13 @@ export class ApiKeyRepository {
         name: data.name,
         keyPrefix: data.keyPrefix,
         keyHash: data.keyHash,
+        allowedModels:
+          data.allowedModels === undefined || data.allowedModels === null
+            ? Prisma.JsonNull
+            : (data.allowedModels as Prisma.InputJsonValue),
+        ...(data.defaultRoutingStrategy !== undefined
+          ? { defaultRoutingStrategy: data.defaultRoutingStrategy }
+          : {}),
         expiresAt: data.expiresAt ?? null,
       },
     });
@@ -80,6 +94,7 @@ export class ApiKeyRepository {
             id: true,
             slug: true,
             status: true,
+            accountMode: true,
           },
         },
       },
@@ -103,6 +118,40 @@ export class ApiKeyRepository {
     });
   }
 
+  public async updatePermissions(
+    id: string,
+    tenantId: string,
+    data: {
+      name?: string;
+      allowedModels?: ApiKeyAllowedModels | null;
+      defaultRoutingStrategy?: ApiKeyRoutingStrategy;
+    }
+  ): Promise<ApiKeyRecord> {
+    const client = this.requireClient();
+    const existing = await this.findByIdAndTenant(id, tenantId);
+    if (!existing) {
+      throw new NotFoundError(`API key '${id}' not found in tenant.`);
+    }
+
+    return client.apiKey.update({
+      where: { id, tenantId },
+      data: {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.allowedModels !== undefined
+          ? {
+              allowedModels:
+                data.allowedModels === null
+                  ? Prisma.JsonNull
+                  : (data.allowedModels as Prisma.InputJsonValue),
+            }
+          : {}),
+        ...(data.defaultRoutingStrategy !== undefined
+          ? { defaultRoutingStrategy: data.defaultRoutingStrategy }
+          : {}),
+      },
+    });
+  }
+
   public async revoke(
     id: string,
     tenantId: string,
@@ -118,6 +167,23 @@ export class ApiKeyRepository {
       where: { id, tenantId },
       data: { revokedAt },
     });
+  }
+
+  public async deletePermanently(
+    id: string,
+    tenantId: string
+  ): Promise<ApiKeyRecord> {
+    const client = this.requireClient();
+    const existing = await this.findByIdAndTenant(id, tenantId);
+    if (!existing) {
+      throw new NotFoundError(`API key '${id}' not found in tenant.`);
+    }
+
+    await client.apiKey.delete({
+      where: { id, tenantId },
+    });
+
+    return existing;
   }
 
   public async rotate(
@@ -144,6 +210,16 @@ export class ApiKeyRepository {
           name: newKeyData.name,
           keyPrefix: newKeyData.keyPrefix,
           keyHash: newKeyData.keyHash,
+          allowedModels:
+            newKeyData.allowedModels !== undefined
+              ? newKeyData.allowedModels === null
+                ? Prisma.JsonNull
+                : (newKeyData.allowedModels as Prisma.InputJsonValue)
+              : existing.allowedModels === null || existing.allowedModels === undefined
+              ? Prisma.JsonNull
+              : (existing.allowedModels as Prisma.InputJsonValue),
+          defaultRoutingStrategy:
+            newKeyData.defaultRoutingStrategy ?? existing.defaultRoutingStrategy ?? "balanced",
           expiresAt: newKeyData.expiresAt ?? existing.expiresAt,
         },
       });

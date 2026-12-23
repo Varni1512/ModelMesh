@@ -1,8 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
-import { Monitor, Moon, Sun } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Moon, Sun } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTheme, type Theme } from "@/components/theme-provider";
+import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,34 +13,60 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { ApiClientError } from "@/lib/api-client";
 import { authApi, billingApi } from "@/lib/api/endpoints";
+import type { AccountMode } from "@/lib/api/types";
 import { cn, formatDateTime } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth.store";
 
 type SettingsTab = "profile" | "account" | "theme" | "security" | "free-beta";
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<SettingsTab>("profile");
+  const [tab, setTab] = useState<SettingsTab>("account");
+  const [modeLoading, setModeLoading] = useState(false);
+  const [modeFeedback, setModeFeedback] = useState<{
+    type: "success" | "destructive";
+    message: string;
+  } | null>(null);
+
   const { theme, resolvedTheme, setTheme } = useTheme();
   const user = useAuthStore((s) => s.user);
   const tenant = useAuthStore((s) => s.tenant);
+  const setTenant = useAuthStore((s) => s.setTenant);
   const clearSession = useAuthStore((s) => s.clearSession);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  const plansQuery = useQuery({
-    queryKey: ["billing", "plans"],
-    queryFn: billingApi.getPlans,
+  const quotaQuery = useQuery({
+    queryKey: ["billing", "quota"],
+    queryFn: billingApi.getQuota,
+    enabled: tenant?.accountMode === "MANAGED",
   });
 
-  const walletQuery = useQuery({
-    queryKey: ["billing", "wallet"],
-    queryFn: billingApi.getWallet,
-  });
-
-  const subscriptionQuery = useQuery({
-    queryKey: ["billing", "subscription"],
-    queryFn: billingApi.getSubscription,
-  });
+  const handleModeSwitch = async (nextMode: AccountMode) => {
+    if (tenant?.accountMode === nextMode) return;
+    setModeFeedback(null);
+    setModeLoading(true);
+    try {
+      const res = await authApi.setMode(nextMode);
+      setTenant(res.tenant);
+      await queryClient.invalidateQueries();
+      setModeFeedback({
+        type: "success",
+        message: `Switched workspace mode to ${nextMode}.`,
+      });
+    } catch (err) {
+      setModeFeedback({
+        type: "destructive",
+        message:
+          err instanceof ApiClientError
+            ? err.message
+            : "Failed to switch account mode.",
+      });
+    } finally {
+      setModeLoading(false);
+    }
+  };
 
   const handleSignOut = async () => {
     try {
@@ -53,8 +80,8 @@ export function SettingsPage() {
   };
 
   const tabs: Array<{ id: SettingsTab; label: string }> = [
+    { id: "account", label: "Account & Mode" },
     { id: "profile", label: "Profile" },
-    { id: "account", label: "Account" },
     { id: "theme", label: "Theme" },
     { id: "security", label: "Security" },
     { id: "free-beta", label: "Free Beta" },
@@ -68,31 +95,25 @@ export function SettingsPage() {
   }> = [
     {
       value: "light",
-      label: "Retro Neobrutalism (Default)",
-      description: "Warm cream surfaces, solid borders, and muted teal accents.",
+      label: "Light (Default)",
+      description: "Warm minimal surfaces, crisp borders, and muted teal accents.",
       icon: Sun,
     },
     {
       value: "dark",
-      label: "Dark Retro",
-      description: "Warm dark slate surfaces with sage and cream contrast.",
+      label: "Dark",
+      description: "Dark charcoal surfaces with high-contrast text and teal accents.",
       icon: Moon,
-    },
-    {
-      value: "system",
-      label: "System",
-      description: "Automatically match your OS appearance.",
-      icon: Monitor,
     },
   ];
 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-base font-semibold">Settings</h2>
+        <h2 className="text-base font-semibold">Account &amp; Settings</h2>
         <p className="text-xs text-muted-foreground">
-          Manage your profile, workspace details, appearance, and Free Beta
-          status.
+          Manage your usage mode (BYOK vs Admin Managed), profile, theme, and
+          session security.
         </p>
       </div>
 
@@ -113,6 +134,84 @@ export function SettingsPage() {
           </button>
         ))}
       </div>
+
+      {tab === "account" && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Workspace Account</CardTitle>
+              <CardDescription>Tenant isolation &amp; usage mode</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 text-sm sm:grid-cols-2">
+              <div>
+                <span className="text-xs text-muted-foreground">
+                  Workspace Name
+                </span>
+                <p className="mt-0.5 font-medium">{tenant?.name ?? "—"}</p>
+              </div>
+              <div>
+                <span className="text-xs text-muted-foreground">
+                  Workspace Slug
+                </span>
+                <p className="mt-0.5 font-mono text-xs">
+                  {tenant?.slug ?? "—"}
+                </p>
+              </div>
+              <div>
+                <span className="text-xs text-muted-foreground">
+                  Current Usage Mode
+                </span>
+                <div className="mt-1">
+                  <Badge variant="default">
+                    {tenant?.accountMode ?? "Not Selected"}
+                  </Badge>
+                </div>
+              </div>
+              <div>
+                <span className="text-xs text-muted-foreground">Tenant ID</span>
+                <p className="mt-0.5 font-mono text-xs">
+                  {tenant?.id ?? user?.tenantId ?? "—"}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Switch Usage Mode</CardTitle>
+              <CardDescription>
+                Switching modes never exposes or transfers provider credentials
+                between modes.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {modeFeedback && (
+                <Alert variant={modeFeedback.type}>{modeFeedback.message}</Alert>
+              )}
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  variant={
+                    tenant?.accountMode === "BYOK" ? "default" : "outline"
+                  }
+                  disabled={modeLoading || tenant?.accountMode === "BYOK"}
+                  onClick={() => void handleModeSwitch("BYOK")}
+                >
+                  Use My Own API Keys (BYOK)
+                </Button>
+                <Button
+                  variant={
+                    tenant?.accountMode === "MANAGED" ? "default" : "outline"
+                  }
+                  disabled={modeLoading || tenant?.accountMode === "MANAGED"}
+                  onClick={() => void handleModeSwitch("MANAGED")}
+                >
+                  Use Admin&apos;s API (Managed)
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {tab === "profile" && (
         <Card>
@@ -145,44 +244,13 @@ export function SettingsPage() {
         </Card>
       )}
 
-      {tab === "account" && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Workspace Account</CardTitle>
-            <CardDescription>Tenant isolation &amp; identifiers</CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-4 text-sm sm:grid-cols-2">
-            <div>
-              <span className="text-xs text-muted-foreground">Workspace Name</span>
-              <p className="mt-0.5 font-medium">{tenant?.name ?? "—"}</p>
-            </div>
-            <div>
-              <span className="text-xs text-muted-foreground">Workspace Slug</span>
-              <p className="mt-0.5 font-mono text-xs">{tenant?.slug ?? "—"}</p>
-            </div>
-            <div>
-              <span className="text-xs text-muted-foreground">Tenant ID</span>
-              <p className="mt-0.5 font-mono text-xs">
-                {tenant?.id ?? user?.tenantId ?? "—"}
-              </p>
-            </div>
-            <div>
-              <span className="text-xs text-muted-foreground">Status</span>
-              <div className="mt-1">
-                <Badge variant="success">{tenant?.status ?? "ACTIVE"}</Badge>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
       {tab === "theme" && (
         <Card>
           <CardHeader>
             <CardTitle>Theme Preferences</CardTitle>
             <CardDescription>
-              Currently active: <span className="capitalize">{resolvedTheme}</span>{" "}
-              mode
+              Currently active:{" "}
+              <span className="capitalize">{resolvedTheme}</span> mode
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-3">
@@ -240,47 +308,31 @@ export function SettingsPage() {
           <CardHeader>
             <div className="flex items-center justify-between">
               <div>
-                <CardTitle>Free Beta Plan</CardTitle>
+                <CardTitle>Free Beta</CardTitle>
                 <CardDescription>
-                  Monetization and payment processing are disabled
+                  No payment, wallet, or subscription required
                 </CardDescription>
               </div>
               <Badge variant="default">FREE BETA</Badge>
             </div>
           </CardHeader>
-          <CardContent className="space-y-4 text-xs">
+          <CardContent className="space-y-3 text-xs">
             <div className="grid gap-3 rounded-md border border-border bg-muted/20 p-3 sm:grid-cols-2">
               <div>
-                <span className="text-muted-foreground">Plan Code</span>
+                <span className="text-muted-foreground">Active Mode</span>
                 <div className="mt-0.5 font-medium">
-                  {subscriptionQuery.data?.subscription.planCode ??
-                    plansQuery.data?.plans?.[0]?.code ??
-                    "FREE_BETA"}
+                  {tenant?.accountMode ?? "Unset"}
                 </div>
               </div>
               <div>
-                <span className="text-muted-foreground">Payment Required</span>
-                <div className="mt-0.5 font-medium text-success">
-                  {walletQuery.data?.wallet.paymentRequired ? "Yes" : "No ($0.00)"}
-                </div>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Rate Limit</span>
+                <span className="text-muted-foreground">Managed Quota</span>
                 <div className="mt-0.5 font-medium">
-                  {plansQuery.data?.plans?.[0]?.requestsPerMinute ?? 60} req/min
-                </div>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Execution Modes</span>
-                <div className="mt-0.5 font-medium">
-                  MANAGED (Free Beta) &amp; BYOK
+                  {tenant?.accountMode === "MANAGED" && quotaQuery.data?.quota
+                    ? `${quotaQuery.data.quota.used} / ${quotaQuery.data.quota.limit} per ${quotaQuery.data.quota.windowHours}h`
+                    : "15 successful requests / 24h (Managed only)"}
                 </div>
               </div>
             </div>
-            <p className="text-muted-foreground">
-              {walletQuery.data?.wallet.message ??
-                "ModelMesh is currently in Free Beta. No credits, wallet top-ups, or subscriptions are required."}
-            </p>
           </CardContent>
         </Card>
       )}

@@ -1,5 +1,7 @@
 import type { BillingStatus } from "@prisma/client";
 import { v4 as uuidv4 } from "uuid";
+import { normalizeAllowedModels } from "../modules/api-key/api-key.service.js";
+import type { ApiKeyAllowedModels } from "../modules/api-key/api-key.types.js";
 import type { PricingService } from "../modules/billing/pricing.service.js";
 import type { CacheService } from "../modules/cache/cache.service.js";
 import {
@@ -14,6 +16,7 @@ import type { ExecutionLogger } from "../modules/execution/execution.types.js";
 import type { ProviderConfigService } from "../modules/provider-config/provider-config.service.js";
 import { TenantProviderClientCache } from "../modules/provider-config/tenant-provider-cache.js";
 import type { ProviderRateLimiter } from "../modules/rate-limit/provider-rate-limiter.js";
+import type { ManagedQuotaService } from "../modules/usage/managed-quota.service.js";
 import {
   toPrismaProviderType,
   type UsageService,
@@ -26,6 +29,7 @@ import type {
 import {
   AppError,
   ClientRateLimitError,
+  ForbiddenError,
   ProviderConfigurationError,
 } from "../utils/errors.js";
 import { ProviderFactory } from "./providers/provider-factory.js";
@@ -34,6 +38,10 @@ import {
   InMemoryLatencyTracker,
   type LatencyTracker,
 } from "./routing/latency-tracker.js";
+import {
+  InMemoryModelAvailabilityTracker,
+  type ModelAvailabilityTracker,
+} from "./routing/model-availability.js";
 import {
   InMemoryProviderHealthTracker,
   type ProviderHealthTracker,
@@ -46,6 +54,7 @@ export interface ChatServiceOptions {
   routingEngine?: RouterInterface;
   latencyTracker?: LatencyTracker;
   healthTracker?: ProviderHealthTracker;
+  modelAvailabilityTracker?: ModelAvailabilityTracker;
   executionOrchestrator?: ExecutionOrchestrator;
   executionConfig?: ExecutionConfigOverrides;
   logger?: ExecutionLogger;
@@ -56,6 +65,7 @@ export interface ChatServiceOptions {
   providerFactory?: ProviderFactory;
   tenantClientCache?: TenantProviderClientCache;
   pricingService?: PricingService;
+  managedQuotaService?: ManagedQuotaService;
   freeBetaCaps?: {
     dailyManagedRequestCap?: number;
     monthlyManagedRequestCap?: number;
@@ -71,6 +81,7 @@ export class ChatService {
   private readonly routingEngine: RouterInterface;
   private readonly latencyTracker: LatencyTracker;
   private readonly healthTracker: ProviderHealthTracker;
+  private readonly modelAvailabilityTracker: ModelAvailabilityTracker;
   private readonly executionOrchestrator: ExecutionOrchestrator;
   private readonly cacheService?: CacheService;
   private readonly usageService?: UsageService;
@@ -78,6 +89,7 @@ export class ChatService {
   private readonly providerFactory: ProviderFactory;
   private readonly tenantClientCache: TenantProviderClientCache;
   private readonly pricingService?: PricingService;
+  private readonly managedQuotaService?: ManagedQuotaService;
   private readonly dailyManagedRequestCap: number;
   private readonly monthlyManagedRequestCap: number;
 
@@ -88,6 +100,8 @@ export class ChatService {
     this.latencyTracker = options.latencyTracker ?? new InMemoryLatencyTracker();
     this.healthTracker =
       options.healthTracker ?? new InMemoryProviderHealthTracker();
+    this.modelAvailabilityTracker =
+      options.modelAvailabilityTracker ?? new InMemoryModelAvailabilityTracker();
     this.cacheService = options.cacheService;
     this.usageService = options.usageService;
     this.providerConfigService = options.providerConfigService;
@@ -95,6 +109,7 @@ export class ChatService {
     this.tenantClientCache =
       options.tenantClientCache ?? new TenantProviderClientCache();
     this.pricingService = options.pricingService;
+    this.managedQuotaService = options.managedQuotaService;
     this.dailyManagedRequestCap =
       options.freeBetaCaps?.dailyManagedRequestCap ?? 0;
     this.monthlyManagedRequestCap =
@@ -106,12 +121,17 @@ export class ChatService {
         providerRegistry: this.providerRegistry,
         latencyTracker: this.latencyTracker,
         healthTracker: this.healthTracker,
+        modelAvailabilityTracker: this.modelAvailabilityTracker,
       });
 
     const providerResolver: TenantProviderResolver | undefined = this
       .providerConfigService
-      ? async (providerId: ProviderId, tenantId?: string) => {
-          if (!tenantId || !this.providerConfigService) {
+      ? async (
+          providerId: ProviderId,
+          tenantId?: string,
+          accountMode?: "BYOK" | "MANAGED" | null
+        ) => {
+          if (!tenantId || !this.providerConfigService || accountMode === "MANAGED") {
             return {
               adapter: this.providerRegistry.get(providerId),
               executionMode: "MANAGED",
@@ -123,9 +143,9 @@ export class ChatService {
               tenantId,
               providerId
             );
-          if (!cred) {
+          if (!cred || (accountMode === "BYOK" && cred.mode !== "BYOK")) {
             throw new ProviderConfigurationError(
-              `Provider '${providerId}' has no usable credentials for this tenant.`
+              `Provider '${providerId}' has no usable BYOK credentials for this tenant.`
             );
           }
 
@@ -161,6 +181,7 @@ export class ChatService {
         providerRegistry: this.providerRegistry,
         healthTracker: this.healthTracker,
         latencyTracker: this.latencyTracker,
+        modelAvailabilityTracker: this.modelAvailabilityTracker,
         providerRateLimiter: options.providerRateLimiter,
         providerResolver,
         config: createExecutionConfig(options.executionConfig),
@@ -174,17 +195,75 @@ export class ChatService {
     const requestId = request.requestId ?? uuidv4();
     const startTime = performance.now();
 
+    let effectiveRequest = {
+      ...request,
+      provider: request.provider ?? "auto",
+      model:
+        request.model ??
+        ((request.provider ?? "auto") === "auto" ? "auto" : "default"),
+    };
+    let permittedModels: ApiKeyAllowedModels | null | undefined = undefined;
+
+    if (request.allowedModels !== undefined) {
+      permittedModels = normalizeAllowedModels(request.allowedModels);
+      if (!permittedModels) {
+        throw new ForbiddenError(
+          "API key has no permitted providers or models configured."
+        );
+      }
+
+      if (effectiveRequest.provider !== "auto") {
+        const providerKey = effectiveRequest.provider
+          .trim()
+          .toLowerCase() as keyof ApiKeyAllowedModels;
+        const allowedForProvider = permittedModels[providerKey];
+
+        if (!allowedForProvider || allowedForProvider.length === 0) {
+          throw new ForbiddenError(
+            `API key is not authorized for provider '${effectiveRequest.provider}'.`
+          );
+        }
+
+        if (
+          effectiveRequest.model &&
+          effectiveRequest.model !== "default" &&
+          effectiveRequest.model !== "auto"
+        ) {
+          if (!allowedForProvider.includes(effectiveRequest.model)) {
+            throw new ForbiddenError(
+              `API key is not authorized for model '${effectiveRequest.model}' on provider '${effectiveRequest.provider}'.`
+            );
+          }
+        } else if (effectiveRequest.model === "default" || !request.model) {
+          effectiveRequest = {
+            ...effectiveRequest,
+            model: allowedForProvider[0],
+          };
+        }
+      }
+    }
+
     if (this.cacheService) {
-      const cached = await this.cacheService.get(request);
+      const cached = await this.cacheService.get(effectiveRequest);
       if (cached) {
+        const cachedMode =
+          effectiveRequest.accountMode ?? cached.routing?.executionMode ?? "MANAGED";
+        if (
+          cachedMode === "MANAGED" &&
+          this.managedQuotaService &&
+          effectiveRequest.tenantId
+        ) {
+          await this.managedQuotaService.tryAcquireSlot(effectiveRequest.tenantId);
+        }
+
         const latencyMs = Math.max(0, Math.round(performance.now() - startTime));
         await this.persistUsage({
-          request,
+          request: effectiveRequest,
           requestId,
           provider: cached.provider,
           model: cached.model,
           strategy: cached.routing?.strategy ?? "explicit",
-          executionMode: cached.routing?.executionMode ?? "MANAGED",
+          executionMode: cachedMode,
           inputTokens: cached.usage?.promptTokens ?? 0,
           outputTokens: cached.usage?.completionTokens ?? 0,
           totalTokens: cached.usage?.totalTokens ?? 0,
@@ -209,53 +288,132 @@ export class ChatService {
       }
     }
 
+    const configuredDefaultStrategy =
+      effectiveRequest.defaultRoutingStrategy &&
+      effectiveRequest.defaultRoutingStrategy !== "explicit"
+        ? effectiveRequest.defaultRoutingStrategy
+        : "balanced";
+
     const strategy: RoutingStrategy =
-      request.routingStrategy ??
-      request.routing?.strategy ??
-      (request.provider === "auto" ? "balanced" : "explicit");
+      effectiveRequest.routingStrategy ??
+      effectiveRequest.routing?.strategy ??
+      (effectiveRequest.provider === "auto"
+        ? configuredDefaultStrategy
+        : "explicit");
 
     const routingConfig: RoutingConfig = {
-      ...request.routing,
+      ...effectiveRequest.routing,
       strategy,
     };
 
     let usableProviders: ProviderId[] | undefined;
     let usableMap: Map<ProviderId, "BYOK" | "MANAGED"> | undefined;
-    if (this.providerConfigService && request.tenantId) {
+    if (effectiveRequest.accountMode === "MANAGED") {
+      const managedAllowed: ProviderId[] = ["groq", "gemini"];
+      usableProviders = managedAllowed.filter((p) =>
+        this.providerRegistry.isAvailable(p)
+      );
+      usableMap = new Map(usableProviders.map((p) => [p, "MANAGED"]));
+    } else if (this.providerConfigService && effectiveRequest.tenantId) {
       usableMap =
         await this.providerConfigService.getUsableProvidersForTenant(
-          request.tenantId
+          effectiveRequest.tenantId
         );
+      if (effectiveRequest.accountMode === "BYOK") {
+        for (const [k, v] of usableMap.entries()) {
+          if (v !== "BYOK") {
+            usableMap.delete(k);
+          }
+        }
+      }
       usableProviders = Array.from(usableMap.keys());
     }
 
+    if (permittedModels) {
+      const permittedProviders = Object.keys(permittedModels) as ProviderId[];
+      usableProviders = usableProviders
+        ? usableProviders.filter((p) => permittedProviders.includes(p))
+        : permittedProviders.filter((p) =>
+            this.providerRegistry.isAvailable(p)
+          );
+
+      if (usableProviders.length === 0) {
+        throw new ForbiddenError(
+          "API key has no authorized operational providers available."
+        );
+      }
+    }
+
     const routingRequest = {
-      provider: request.provider,
-      model: request.model,
-      messages: request.messages,
-      maxTokens: request.maxTokens,
+      provider: effectiveRequest.provider,
+      model: effectiveRequest.model,
+      messages: effectiveRequest.messages,
+      maxTokens: effectiveRequest.maxTokens,
       routingConfig,
       ...(usableProviders ? { usableProviders } : {}),
     };
 
-    const candidates = this.routingEngine.selectRankedCandidates
+    let candidates = this.routingEngine.selectRankedCandidates
       ? this.routingEngine.selectRankedCandidates(routingRequest)
       : [this.routingEngine.selectRoute(routingRequest)];
 
+    if (permittedModels) {
+      candidates = candidates.filter((c) => {
+        const allowed = permittedModels?.[c.provider as keyof ApiKeyAllowedModels];
+        return Array.isArray(allowed) && allowed.includes(c.model);
+      });
+      if (candidates.length === 0) {
+        throw new ForbiddenError(
+          "API key is not authorized for any eligible model."
+        );
+      }
+    }
+
+    // For Managed automatic routing, exclude models known to be unavailable on the provider account
+    if (
+      effectiveRequest.accountMode === "MANAGED" &&
+      effectiveRequest.provider === "auto" &&
+      this.modelAvailabilityTracker.getLiveAvailableModels
+    ) {
+      const uniqueProviders = Array.from(new Set(candidates.map((c) => c.provider)));
+      const liveSets = new Map<ProviderId, Set<string> | null>();
+      await Promise.all(
+        uniqueProviders.map(async (p) => {
+          const live = await this.modelAvailabilityTracker.getLiveAvailableModels!(p);
+          liveSets.set(p, live);
+        })
+      );
+
+      const liveFiltered = candidates.filter((c) => {
+        if (!this.modelAvailabilityTracker.isModelAvailable(c.provider, c.model)) {
+          return false;
+        }
+        const live = liveSets.get(c.provider);
+        return live ? live.has(c.model) : true;
+      });
+
+      if (liveFiltered.length > 0) {
+        candidates = liveFiltered;
+      }
+    }
+
     const primaryCandidate = candidates[0];
-    const primaryMode = usableMap?.get(primaryCandidate.provider) ?? "MANAGED";
+    const primaryMode =
+      effectiveRequest.accountMode ??
+      usableMap?.get(primaryCandidate.provider) ??
+      "MANAGED";
 
     // Enforce Free Beta cost-protection caps on managed requests (BYOK is exempt)
     if (
       primaryMode === "MANAGED" &&
-      request.tenantId &&
+      effectiveRequest.tenantId &&
       this.usageService?.countManagedRequestsSince
     ) {
       if (this.dailyManagedRequestCap > 0) {
         const dayStart = new Date();
         dayStart.setUTCHours(0, 0, 0, 0);
         const dailyCount = await this.usageService.countManagedRequestsSince(
-          request.tenantId,
+          effectiveRequest.tenantId,
           dayStart
         );
         if (dailyCount >= this.dailyManagedRequestCap) {
@@ -269,7 +427,7 @@ export class ChatService {
         monthStart.setUTCDate(1);
         monthStart.setUTCHours(0, 0, 0, 0);
         const monthlyCount = await this.usageService.countManagedRequestsSince(
-          request.tenantId,
+          effectiveRequest.tenantId,
           monthStart
         );
         if (monthlyCount >= this.monthlyManagedRequestCap) {
@@ -280,10 +438,20 @@ export class ChatService {
       }
     }
 
+    let managedQuotaAcquired = false;
+    if (
+      primaryMode === "MANAGED" &&
+      this.managedQuotaService &&
+      effectiveRequest.tenantId
+    ) {
+      await this.managedQuotaService.tryAcquireSlot(effectiveRequest.tenantId);
+      managedQuotaAcquired = true;
+    }
+
     try {
       const response = await this.executionOrchestrator.execute({
         candidates,
-        request,
+        request: effectiveRequest,
         correlationId: requestId,
       });
 
@@ -345,6 +513,16 @@ export class ChatService {
 
       return response;
     } catch (error) {
+      if (
+        managedQuotaAcquired &&
+        this.managedQuotaService &&
+        effectiveRequest.tenantId
+      ) {
+        await this.managedQuotaService
+          .releaseSlot(effectiveRequest.tenantId)
+          .catch(() => undefined);
+      }
+
       const latencyMs = Math.max(0, Math.round(performance.now() - startTime));
       const primary = candidates[0];
       const errorCode =

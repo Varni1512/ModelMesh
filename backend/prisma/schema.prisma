@@ -107,12 +107,13 @@ enum PaymentStatus {
 }
 
 model Tenant {
-  id        String       @id @default(uuid()) @db.Uuid
-  name      String       @db.VarChar(120)
-  slug      String       @unique @db.VarChar(80)
-  status    TenantStatus @default(ACTIVE)
-  createdAt DateTime     @default(now()) @db.Timestamptz
-  updatedAt DateTime     @updatedAt @db.Timestamptz
+  id          String        @id @default(uuid()) @db.Uuid
+  name        String        @db.VarChar(120)
+  slug        String        @unique @db.VarChar(80)
+  status      TenantStatus  @default(ACTIVE)
+  accountMode ProviderMode?
+  createdAt   DateTime      @default(now()) @db.Timestamptz
+  updatedAt   DateTime      @updatedAt @db.Timestamptz
 
   users           User[]
   apiKeys         ApiKey[]
@@ -171,15 +172,17 @@ model RefreshToken {
 }
 
 model ApiKey {
-  id         String    @id @default(uuid()) @db.Uuid
-  tenantId   String    @db.Uuid
-  name       String    @db.VarChar(120)
-  keyPrefix  String    @db.VarChar(24)
-  keyHash    String    @unique @db.VarChar(128)
-  lastUsedAt DateTime? @db.Timestamptz
-  expiresAt  DateTime? @db.Timestamptz
-  revokedAt  DateTime? @db.Timestamptz
-  createdAt  DateTime  @default(now()) @db.Timestamptz
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @db.Uuid
+  name          String    @db.VarChar(120)
+  keyPrefix     String    @db.VarChar(24)
+  keyHash                String    @unique @db.VarChar(128)
+  allowedModels          Json?
+  defaultRoutingStrategy String    @default("balanced") @db.VarChar(48)
+  lastUsedAt             DateTime? @db.Timestamptz
+  expiresAt     DateTime? @db.Timestamptz
+  revokedAt     DateTime? @db.Timestamptz
+  createdAt     DateTime  @default(now()) @db.Timestamptz
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   usageRecords UsageRecord[]

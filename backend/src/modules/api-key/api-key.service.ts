@@ -3,22 +3,93 @@ import { z } from "zod";
 import { NotFoundError, ValidationError } from "../../utils/errors.js";
 import type { ApiKeyRepository } from "./api-key.repository.js";
 import type {
+  ApiKeyAllowedModels,
   ApiKeyMetadata,
   ApiKeyRecord,
+  ApiKeyRoutingStrategy,
   CreateApiKeyInput,
   CreateApiKeyResult,
 } from "./api-key.types.js";
+
+export const apiKeyRoutingStrategySchema = z.enum([
+  "balanced",
+  "cost_optimized",
+  "latency_optimized",
+  "availability_optimized",
+  "explicit",
+]);
+
+export const allowedModelsSchema = z
+  .object({
+    groq: z.array(z.string().trim().min(1).max(128)).optional(),
+    gemini: z.array(z.string().trim().min(1).max(128)).optional(),
+    openai: z.array(z.string().trim().min(1).max(128)).optional(),
+    anthropic: z.array(z.string().trim().min(1).max(128)).optional(),
+  })
+  .strict()
+  .refine(
+    (obj) =>
+      Object.values(obj).some((models) => Array.isArray(models) && models.length > 0),
+    {
+      message: "At least one provider and model must be selected.",
+    }
+  );
 
 const createApiKeySchema = z.object({
   tenantId: z.string().uuid("Invalid tenant ID."),
   name: z.string().trim().min(1, "API key name is required.").max(120),
   environment: z.enum(["live", "dev"]).optional(),
+  allowedModels: allowedModelsSchema.nullable().optional(),
+  defaultRoutingStrategy: apiKeyRoutingStrategySchema.optional().default("balanced"),
   expiresAt: z.date().nullable().optional(),
 });
 
 const updateApiKeyNameSchema = z.object({
   name: z.string().trim().min(1, "API key name is required.").max(120),
 });
+
+const updateApiKeySchema = z
+  .object({
+    name: z.string().trim().min(1, "API key name is required.").max(120).optional(),
+    allowedModels: allowedModelsSchema.optional(),
+    defaultRoutingStrategy: apiKeyRoutingStrategySchema.optional(),
+  })
+  .refine(
+    (d) =>
+      d.name !== undefined ||
+      d.allowedModels !== undefined ||
+      d.defaultRoutingStrategy !== undefined,
+    {
+      message:
+        "Provide name, allowedModels, or defaultRoutingStrategy to update.",
+    }
+  );
+
+export function normalizeAllowedModels(
+  raw: unknown
+): ApiKeyAllowedModels | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const parsed = allowedModelsSchema.safeParse(raw);
+  if (!parsed.success) {
+    return null;
+  }
+  const result: ApiKeyAllowedModels = {};
+  for (const [k, v] of Object.entries(parsed.data)) {
+    if (Array.isArray(v) && v.length > 0) {
+      result[k as keyof ApiKeyAllowedModels] = Array.from(new Set(v));
+    }
+  }
+  return Object.keys(result).length > 0 ? result : null;
+}
+
+export function normalizeRoutingStrategy(
+  raw: unknown
+): ApiKeyRoutingStrategy {
+  const parsed = apiKeyRoutingStrategySchema.safeParse(raw);
+  return parsed.success ? parsed.data : "balanced";
+}
 
 export function hashApiKey(plaintextKey: string): string {
   return createHash("sha256").update(plaintextKey).digest("hex");
@@ -30,6 +101,10 @@ export function toApiKeyMetadata(record: ApiKeyRecord): ApiKeyMetadata {
     tenantId: record.tenantId,
     name: record.name,
     keyPrefix: record.keyPrefix,
+    allowedModels: normalizeAllowedModels(record.allowedModels),
+    defaultRoutingStrategy: normalizeRoutingStrategy(
+      record.defaultRoutingStrategy
+    ),
     lastUsedAt: record.lastUsedAt,
     expiresAt: record.expiresAt,
     revokedAt: record.revokedAt,
@@ -75,6 +150,8 @@ export class ApiKeyService {
       name: parsed.data.name,
       keyPrefix,
       keyHash,
+      allowedModels: parsed.data.allowedModels ?? null,
+      defaultRoutingStrategy: parsed.data.defaultRoutingStrategy,
       expiresAt: parsed.data.expiresAt ?? null,
     });
 
@@ -124,12 +201,48 @@ export class ApiKeyService {
     return toApiKeyMetadata(updated);
   }
 
+  public async updateKey(
+    id: string,
+    tenantId: string,
+    payload: {
+      name?: string;
+      allowedModels?: ApiKeyAllowedModels;
+      defaultRoutingStrategy?: ApiKeyRoutingStrategy;
+    }
+  ): Promise<ApiKeyMetadata> {
+    const parsed = updateApiKeySchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new ValidationError(
+        "Invalid API key update payload.",
+        parsed.error.issues.map((i) => ({
+          path: i.path.join(".") || "body",
+          message: i.message,
+        }))
+      );
+    }
+
+    const updated = await this.apiKeyRepository.updatePermissions(id, tenantId, {
+      name: parsed.data.name,
+      allowedModels: parsed.data.allowedModels,
+      defaultRoutingStrategy: parsed.data.defaultRoutingStrategy,
+    });
+    return toApiKeyMetadata(updated);
+  }
+
   public async revokeKey(
     id: string,
     tenantId: string
   ): Promise<ApiKeyMetadata> {
     const revoked = await this.apiKeyRepository.revoke(id, tenantId);
     return toApiKeyMetadata(revoked);
+  }
+
+  public async deleteKeyPermanently(
+    id: string,
+    tenantId: string
+  ): Promise<ApiKeyMetadata> {
+    const deleted = await this.apiKeyRepository.deletePermanently(id, tenantId);
+    return toApiKeyMetadata(deleted);
   }
 
   public async rotateKey(
@@ -150,6 +263,10 @@ export class ApiKeyService {
       name: existing.name,
       keyPrefix,
       keyHash,
+      allowedModels: normalizeAllowedModels(existing.allowedModels),
+      defaultRoutingStrategy: normalizeRoutingStrategy(
+        existing.defaultRoutingStrategy
+      ),
       expiresAt: existing.expiresAt,
     });
 

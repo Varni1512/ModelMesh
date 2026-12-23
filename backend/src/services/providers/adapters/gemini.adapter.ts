@@ -18,6 +18,7 @@ import type {
 import {
   ProviderAuthenticationError,
   ProviderBadRequestError,
+  ProviderModelUnavailableError,
   ProviderQuotaExceededError,
   ProviderRateLimitError,
   ProviderServiceError,
@@ -187,7 +188,20 @@ export class GeminiAdapter implements LLMProvider {
       if (status === 408 || status === 504) {
         return new ProviderTimeoutError(this.providerId);
       }
-      if (status === 400 || status === 404 || status === 422) {
+      if (
+        status === 404 ||
+        (status === 400 &&
+          /model.*(not found|not supported|unavailable|access)/i.test(
+            error.message
+          ))
+      ) {
+        return new ProviderModelUnavailableError(
+          this.providerId,
+          undefined,
+          "Requested model was not found or is not accessible on Gemini."
+        );
+      }
+      if (status === 400 || status === 422) {
         return new ProviderBadRequestError(
           this.providerId,
           "Gemini rejected the completion request parameters."

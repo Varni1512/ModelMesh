@@ -30,6 +30,7 @@ export type ErrorCategory =
   | "upstream_5xx"
   | "auth"
   | "invalid_request"
+  | "model_unavailable"
   | "unsupported_provider"
   | "unsupported_model"
   | "configuration"
@@ -39,6 +40,7 @@ export type ErrorCategory =
 
 export interface ClassifiedError {
   retryable: boolean;
+  fallbackEligible: boolean;
   countsTowardCircuitBreaker: boolean;
   category: ErrorCategory;
   retryAfterMs?: number;

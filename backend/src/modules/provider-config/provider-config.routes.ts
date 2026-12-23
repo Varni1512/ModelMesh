@@ -19,6 +19,7 @@ export function createProviderConfigRouter(
 
   router.use(options.dashboardAuthMiddleware);
 
+  router.get("/catalog", requirePermission("provider_configs:read"), c.getCatalog);
   router.get("/", requirePermission("provider_configs:read"), c.list);
   router.get("/:provider", requirePermission("provider_configs:read"), c.getOne);
   router.post(

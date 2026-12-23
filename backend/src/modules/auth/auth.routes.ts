@@ -71,6 +71,11 @@ export function createAuthRouter(options: AuthRouterOptions): Router {
     options.dashboardAuthMiddleware,
     options.authController.me
   );
+  router.put(
+    "/mode",
+    options.dashboardAuthMiddleware,
+    options.authController.setMode
+  );
 
   return router;
 }

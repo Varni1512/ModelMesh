@@ -19,6 +19,7 @@ import type {
 import {
   ProviderAuthenticationError,
   ProviderBadRequestError,
+  ProviderModelUnavailableError,
   ProviderQuotaExceededError,
   ProviderRateLimitError,
   ProviderServiceError,
@@ -152,11 +153,29 @@ export class OpenAIAdapter implements LLMProvider {
       return new ProviderTimeoutError(this.providerId);
     }
 
+    if (error instanceof NotFoundError) {
+      return new ProviderModelUnavailableError(
+        this.providerId,
+        undefined,
+        "Requested model was not found or is not accessible on OpenAI."
+      );
+    }
+
     if (
       error instanceof BadRequestError ||
-      error instanceof NotFoundError ||
       error instanceof UnprocessableEntityError
     ) {
+      if (
+        /model.*(not found|does not exist|not accessible|unsupported|access)/i.test(
+          error.message
+        )
+      ) {
+        return new ProviderModelUnavailableError(
+          this.providerId,
+          undefined,
+          "Requested model was not found or is not accessible on OpenAI."
+        );
+      }
       return new ProviderBadRequestError(
         this.providerId,
         "OpenAI rejected the completion request parameters."

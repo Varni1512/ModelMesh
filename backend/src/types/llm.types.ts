@@ -1,3 +1,4 @@
+import type { ApiKeyAllowedModels } from "../modules/api-key/api-key.types.js";
 import type { CacheMetadata } from "../modules/cache/cache.types.js";
 import type {
   RoutingConfig,
@@ -15,17 +16,20 @@ export interface ChatMessage {
 }
 
 export interface ChatCompletionRequest {
-  provider: string;
+  provider?: string;
   model?: string;
   messages: ChatMessage[];
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
   routingStrategy?: RoutingStrategy;
+  defaultRoutingStrategy?: RoutingStrategy;
   routing?: Partial<RoutingConfig>;
   clientId?: string;
   tenantId?: string;
   apiKeyId?: string;
+  accountMode?: "BYOK" | "MANAGED" | null;
+  allowedModels?: ApiKeyAllowedModels | null;
   requestId?: string;
   stream?: boolean;
   cache?: {

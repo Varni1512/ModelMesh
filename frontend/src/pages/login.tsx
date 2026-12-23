@@ -29,7 +29,7 @@ export function LoginPage() {
   const setSession = useAuthStore((s) => s.setSession);
 
   const from =
-    (location.state as { from?: string } | null)?.from || "/overview";
+    (location.state as { from?: string } | null)?.from || "/api-keys";
 
   const {
     register,
@@ -52,7 +52,9 @@ export function LoginPage() {
         user: data.user,
         tenant: data.tenant,
       });
-      navigate(from, { replace: true });
+      navigate(data.tenant?.accountMode ? from : "/select-mode", {
+        replace: true,
+      });
     } catch (err) {
       if (err instanceof ApiClientError) {
         setServerError(err.message);

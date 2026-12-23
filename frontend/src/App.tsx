@@ -10,12 +10,11 @@ import {
 import { ThemeProvider } from "@/components/theme-provider";
 import { UsageAnalyticsPage } from "@/pages/analytics";
 import { ApiKeysPage } from "@/pages/api-keys";
+import { DocsPage } from "@/pages/docs";
 import { LoginPage } from "@/pages/login";
-import { RequestLogsPage } from "@/pages/logs";
-import { OverviewPage } from "@/pages/overview";
-import { PlaygroundPage } from "@/pages/playground";
 import { ProvidersPage } from "@/pages/providers";
 import { RegisterPage } from "@/pages/register";
+import { SelectModePage } from "@/pages/select-mode";
 import { SettingsPage } from "@/pages/settings";
 
 const queryClient = new QueryClient({
@@ -48,22 +47,10 @@ export function AppRoutes() {
         }
       />
       <Route
-        path="/overview"
+        path="/select-mode"
         element={
-          <ProtectedRoute>
-            <DashboardLayout>
-              <OverviewPage />
-            </DashboardLayout>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/playground"
-        element={
-          <ProtectedRoute>
-            <DashboardLayout>
-              <PlaygroundPage />
-            </DashboardLayout>
+          <ProtectedRoute requireMode={false}>
+            <SelectModePage />
           </ProtectedRoute>
         }
       />
@@ -78,16 +65,6 @@ export function AppRoutes() {
         }
       />
       <Route
-        path="/providers"
-        element={
-          <ProtectedRoute>
-            <DashboardLayout>
-              <ProvidersPage />
-            </DashboardLayout>
-          </ProtectedRoute>
-        }
-      />
-      <Route
         path="/analytics"
         element={
           <ProtectedRoute>
@@ -97,12 +74,14 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route path="/docs" element={<DocsPage />} />
+      <Route path="/docs/:slug" element={<DocsPage />} />
       <Route
-        path="/logs"
+        path="/providers"
         element={
           <ProtectedRoute>
             <DashboardLayout>
-              <RequestLogsPage />
+              <ProvidersPage />
             </DashboardLayout>
           </ProtectedRoute>
         }
@@ -117,7 +96,7 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route path="*" element={<Navigate to="/overview" replace />} />
+      <Route path="*" element={<Navigate to="/api-keys" replace />} />
     </Routes>
   );
 }

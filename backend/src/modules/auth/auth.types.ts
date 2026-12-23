@@ -1,4 +1,8 @@
-import type { TenantStatus, UserRole } from "@prisma/client";
+import type { ProviderMode, TenantStatus, UserRole } from "@prisma/client";
+import type {
+  ApiKeyAllowedModels,
+  ApiKeyRoutingStrategy,
+} from "../api-key/api-key.types.js";
 
 export interface AuthenticatedGatewayContext {
   authenticationType: "api_key";
@@ -6,6 +10,9 @@ export interface AuthenticatedGatewayContext {
   apiKeyId: string;
   keyPrefix: string;
   tenantStatus: TenantStatus;
+  accountMode?: ProviderMode | null;
+  allowedModels?: ApiKeyAllowedModels | null;
+  defaultRoutingStrategy?: ApiKeyRoutingStrategy;
 }
 
 export interface AuthenticatedDashboardContext {

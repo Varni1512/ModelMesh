@@ -21,6 +21,7 @@ import type {
 import {
   ProviderAuthenticationError,
   ProviderBadRequestError,
+  ProviderModelUnavailableError,
   ProviderQuotaExceededError,
   ProviderRateLimitError,
   ProviderServiceError,
@@ -171,9 +172,16 @@ export class AnthropicAdapter implements LLMProvider {
       return new ProviderTimeoutError(this.providerId);
     }
 
+    if (error instanceof NotFoundError) {
+      return new ProviderModelUnavailableError(
+        this.providerId,
+        undefined,
+        "Requested model was not found or is not accessible on Anthropic."
+      );
+    }
+
     if (
       error instanceof BadRequestError ||
-      error instanceof NotFoundError ||
       error instanceof UnprocessableEntityError
     ) {
       if (
@@ -183,6 +191,16 @@ export class AnthropicAdapter implements LLMProvider {
         )
       ) {
         return new ProviderQuotaExceededError(this.providerId);
+      }
+
+      if (
+        /model.*(not found|not accessible|unsupported)/i.test(error.message)
+      ) {
+        return new ProviderModelUnavailableError(
+          this.providerId,
+          undefined,
+          "Requested model was not found or is not accessible on Anthropic."
+        );
       }
 
       return new ProviderBadRequestError(

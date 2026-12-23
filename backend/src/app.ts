@@ -46,6 +46,7 @@ import { RedisManager } from "./modules/redis/redis.manager.js";
 import { RequestLogRepository } from "./modules/request-log/request-log.repository.js";
 import { RequestLogService } from "./modules/request-log/request-log.service.js";
 import { TenantRepository } from "./modules/tenant/tenant.repository.js";
+import { ManagedQuotaService } from "./modules/usage/managed-quota.service.js";
 import { UsageRepository } from "./modules/usage/usage.repository.js";
 import { UsageService } from "./modules/usage/usage.service.js";
 import { UserRepository } from "./modules/user/user.repository.js";
@@ -116,8 +117,13 @@ export function createApp(deps: AppDependencies = {}) {
       rateLimiter,
     });
 
+  const usageRepository = new UsageRepository(databaseService);
   const usageService =
-    deps.usageService ?? new UsageService(new UsageRepository(databaseService));
+    deps.usageService ?? new UsageService(usageRepository);
+  const managedQuotaService = new ManagedQuotaService({
+    redisManager,
+    usageRepository,
+  });
   const requestLogService =
     deps.requestLogService ??
     new RequestLogService(new RequestLogRepository(databaseService));
@@ -196,6 +202,7 @@ export function createApp(deps: AppDependencies = {}) {
       providerConfigService,
       tenantClientCache,
       pricingService,
+      managedQuotaService,
       freeBetaCaps: {
         dailyManagedRequestCap: env.billing.dailyManagedRequestCap,
         monthlyManagedRequestCap: env.billing.monthlyManagedRequestCap,
@@ -206,12 +213,14 @@ export function createApp(deps: AppDependencies = {}) {
   const authController = new AuthController(authService);
   const apiKeyController = new ApiKeyController(apiKeyService);
   const providerConfigController = new ProviderConfigController(
-    providerConfigService
+    providerConfigService,
+    tenantRepository
   );
   const billingController = new BillingController(
     pricingService,
     subscriptionService,
-    usageService
+    usageService,
+    managedQuotaService
   );
 
   const apiKeyAuthMiddleware = createApiKeyAuthMiddleware({

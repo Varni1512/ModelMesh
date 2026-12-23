@@ -17,6 +17,7 @@ import type {
 import {
   ProviderAuthenticationError,
   ProviderBadRequestError,
+  ProviderModelUnavailableError,
   ProviderRateLimitError,
   ProviderServiceError,
   ProviderTimeoutError,
@@ -129,6 +130,17 @@ export class GroqAdapter implements LLMProvider {
     }
 
     if (error instanceof BadRequestError) {
+      if (
+        /model.*(not found|does not exist|not accessible|decommissioned|deprecated|unsupported|access)/i.test(
+          error.message
+        )
+      ) {
+        return new ProviderModelUnavailableError(
+          this.providerId,
+          undefined,
+          "Requested model was not found or is not accessible on Groq."
+        );
+      }
       return new ProviderBadRequestError(
         this.providerId,
         "Groq rejected the completion request parameters."
@@ -136,8 +148,9 @@ export class GroqAdapter implements LLMProvider {
     }
 
     if (error instanceof NotFoundError) {
-      return new ProviderBadRequestError(
+      return new ProviderModelUnavailableError(
         this.providerId,
+        undefined,
         "Requested model was not found or is not accessible on Groq."
       );
     }

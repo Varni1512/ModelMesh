@@ -1,4 +1,4 @@
-import type { UserRole, UserStatus } from "@prisma/client";
+import type { ProviderMode, UserRole, UserStatus } from "@prisma/client";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import {
@@ -42,15 +42,18 @@ const loginSchema = z.object({
   tenantSlug: z.string().trim().min(2).max(80).optional(),
 });
 
+export interface SafeTenantRecord {
+  id: string;
+  name: string;
+  slug: string;
+  accountMode: ProviderMode | null;
+}
+
 export interface AuthTokensResult {
   accessToken: string;
   refreshToken: string;
   user: SafeUserRecord;
-  tenant: {
-    id: string;
-    name: string;
-    slug: string;
-  };
+  tenant: SafeTenantRecord;
 }
 
 export function toSafeUser(user: UserRecord): SafeUserRecord {
@@ -270,6 +273,7 @@ export class AuthService {
         id: tenant.id,
         name: tenant.name,
         slug: tenant.slug,
+        accountMode: tenant.accountMode ?? null,
       },
     };
   }
@@ -291,6 +295,63 @@ export class AuthService {
       throw new NotFoundError("User not found.");
     }
     return toSafeUser(user);
+  }
+
+  public async getMeWithTenant(
+    userId: string,
+    tenantId: string
+  ): Promise<{ user: SafeUserRecord; tenant: SafeTenantRecord | null }> {
+    const [user, tenant] = await Promise.all([
+      this.userRepository.findByIdAndTenant(userId, tenantId),
+      this.tenantRepository.findById(tenantId),
+    ]);
+    if (!user) {
+      throw new NotFoundError("User not found.");
+    }
+    return {
+      user: toSafeUser(user),
+      tenant: tenant
+        ? {
+            id: tenant.id,
+            name: tenant.name,
+            slug: tenant.slug,
+            accountMode: tenant.accountMode ?? null,
+          }
+        : null,
+    };
+  }
+
+  public async setAccountMode(params: {
+    tenantId: string;
+    actorRole: UserRole;
+    mode: ProviderMode;
+  }): Promise<SafeTenantRecord> {
+    const tenant = await this.tenantRepository.findById(params.tenantId);
+    if (!tenant) {
+      throw new NotFoundError("Tenant not found.");
+    }
+
+    if (
+      tenant.accountMode !== null &&
+      params.actorRole !== "OWNER" &&
+      params.actorRole !== "ADMIN"
+    ) {
+      throw new ForbiddenError(
+        "Only workspace owners or admins can switch account usage mode."
+      );
+    }
+
+    const updated = await this.tenantRepository.updateAccountMode(
+      params.tenantId,
+      params.mode
+    );
+
+    return {
+      id: updated.id,
+      name: updated.name,
+      slug: updated.slug,
+      accountMode: updated.accountMode ?? null,
+    };
   }
 
   /**
@@ -344,7 +405,12 @@ export class AuthService {
 
   private async issueTokens(
     user: UserRecord,
-    tenant: { id: string; name: string; slug: string }
+    tenant: {
+      id: string;
+      name: string;
+      slug: string;
+      accountMode?: ProviderMode | null;
+    }
   ): Promise<AuthTokensResult> {
     const familyId = uuidv4();
     const refresh = this.tokenService.generateRefreshToken();
@@ -371,6 +437,7 @@ export class AuthService {
         id: tenant.id,
         name: tenant.name,
         slug: tenant.slug,
+        accountMode: tenant.accountMode ?? null,
       },
     };
   }

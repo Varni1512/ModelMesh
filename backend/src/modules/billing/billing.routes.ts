@@ -30,6 +30,7 @@ export function createBillingRouter(options: BillingRouterOptions): Router {
   router.get("/subscription", requirePermission("billing:read"), c.getSubscription);
   router.get("/usage", requirePermission("billing:read"), c.getUsageRecords);
   router.get("/summary", requirePermission("billing:read"), c.getUsageSummary);
+  router.get("/quota", requirePermission("billing:read"), c.getManagedQuota);
 
   return router;
 }

@@ -12,6 +12,7 @@ interface AuthState {
     tenant?: TenantDto | null;
   }) => void;
   setUser: (user: UserDto) => void;
+  setTenant: (tenant: TenantDto) => void;
   clearSession: () => void;
   setInitialized: (initialized: boolean) => void;
 }
@@ -29,6 +30,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       isInitialized: true,
     })),
   setUser: (user) => set({ user }),
+  setTenant: (tenant) => set({ tenant }),
   clearSession: () =>
     set({
       accessToken: null,

@@ -10,6 +10,7 @@ import {
   InMemoryLatencyTracker,
   type LatencyTracker,
 } from "./latency-tracker.js";
+import type { ModelAvailabilityTracker } from "./model-availability.js";
 import { createDefaultModelCatalog, ModelCatalog } from "./model.catalog.js";
 import {
   InMemoryProviderHealthTracker,
@@ -31,6 +32,7 @@ export interface RoutingEngineDependencies {
   costEstimator?: CostEstimator;
   latencyTracker?: LatencyTracker;
   healthTracker?: ProviderHealthTracker;
+  modelAvailabilityTracker?: ModelAvailabilityTracker;
 }
 
 /**
@@ -43,6 +45,7 @@ export class RoutingEngine implements RouterInterface {
   private readonly costEstimator: CostEstimator;
   private readonly latencyTracker: LatencyTracker;
   private readonly healthTracker: ProviderHealthTracker;
+  private readonly modelAvailabilityTracker?: ModelAvailabilityTracker;
 
   constructor(deps: RoutingEngineDependencies) {
     this.providerRegistry = deps.providerRegistry;
@@ -51,6 +54,7 @@ export class RoutingEngine implements RouterInterface {
     this.latencyTracker = deps.latencyTracker ?? new InMemoryLatencyTracker();
     this.healthTracker =
       deps.healthTracker ?? new InMemoryProviderHealthTracker();
+    this.modelAvailabilityTracker = deps.modelAvailabilityTracker;
   }
 
   public selectRoute(request: RoutingRequest): RoutingDecision {
@@ -319,6 +323,16 @@ export class RoutingEngine implements RouterInterface {
 
     if (!this.healthTracker.isEligible(model.providerId)) {
       return `provider '${model.providerId}' is currently in health cooldown`;
+    }
+
+    if (
+      this.modelAvailabilityTracker &&
+      !this.modelAvailabilityTracker.isModelAvailable(
+        model.providerId,
+        model.modelId
+      )
+    ) {
+      return `model '${model.modelId}' on provider '${model.providerId}' is currently unavailable`;
     }
 
     if (config.requiredCapabilities && config.requiredCapabilities.length > 0) {

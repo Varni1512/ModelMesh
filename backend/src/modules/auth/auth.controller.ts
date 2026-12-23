@@ -1,8 +1,17 @@
 import type { Request, Response } from "express";
+import { z } from "zod";
 import { env } from "../../config/env.js";
-import { ForbiddenError, UnauthorizedError } from "../../utils/errors.js";
+import {
+  ForbiddenError,
+  UnauthorizedError,
+  ValidationError,
+} from "../../utils/errors.js";
 import type { AuthService } from "./auth.service.js";
 import type { AuthenticatedDashboardContext } from "./auth.types.js";
+
+const accountModeBodySchema = z.object({
+  mode: z.enum(["BYOK", "MANAGED"]),
+});
 
 const REFRESH_COOKIE_NAME = "mm_refresh_token";
 
@@ -129,11 +138,43 @@ export class AuthController {
       throw new UnauthorizedError("Authentication required.");
     }
 
-    const user = await this.authService.getMe(auth.userId, auth.tenantId);
+    const result = await this.authService.getMeWithTenant(
+      auth.userId,
+      auth.tenantId
+    );
 
     res.status(200).json({
       success: true,
-      data: { user },
+      data: result,
+    });
+  };
+
+  public setMode = async (req: Request, res: Response): Promise<void> => {
+    const auth = res.locals.auth as AuthenticatedDashboardContext | undefined;
+    if (!auth || auth.authenticationType !== "jwt") {
+      throw new UnauthorizedError("Authentication required.");
+    }
+
+    const parsed = accountModeBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new ValidationError(
+        "Invalid account mode.",
+        parsed.error.issues.map((i) => ({
+          path: i.path.join(".") || "mode",
+          message: i.message,
+        }))
+      );
+    }
+
+    const tenant = await this.authService.setAccountMode({
+      tenantId: auth.tenantId,
+      actorRole: auth.role,
+      mode: parsed.data.mode,
+    });
+
+    res.status(200).json({
+      success: true,
+      data: { tenant },
     });
   };
 }

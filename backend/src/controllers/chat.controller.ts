@@ -76,15 +76,21 @@ export const chatCompletionRequestSchema = z
     provider: z
       .string()
       .trim()
-      .min(1, "Provider is required.")
-      .max(50, "Provider identifier is too long."),
+      .min(1, "Provider must not be empty.")
+      .max(50, "Provider identifier is too long.")
+      .optional(),
     model: z
       .string()
       .trim()
       .min(1, "Model must not be empty.")
       .max(128, "Model identifier is too long.")
-      .optional()
-      .default("default"),
+      .optional(),
+    system: z
+      .string()
+      .trim()
+      .min(1, "System prompt must not be empty.")
+      .max(MAX_MESSAGE_CONTENT_LENGTH, `System prompt cannot exceed ${MAX_MESSAGE_CONTENT_LENGTH} characters.`)
+      .optional(),
     messages: z
       .array(chatMessageSchema)
       .min(1, "At least one message is required.")
@@ -99,6 +105,12 @@ export const chatCompletionRequestSchema = z
       .int("maxTokens must be an integer.")
       .min(1, "maxTokens must be at least 1.")
       .max(32_768, "maxTokens cannot exceed 32768.")
+      .optional(),
+    max_tokens: z
+      .number()
+      .int("max_tokens must be an integer.")
+      .min(1, "max_tokens must be at least 1.")
+      .max(32_768, "max_tokens cannot exceed 32768.")
       .optional(),
     routingStrategy: routingStrategySchema.optional(),
     routing: routingOptionsSchema.optional(),
@@ -150,6 +162,14 @@ export class ChatController {
     const tenantId = auth?.tenantId;
     const apiKeyId =
       auth?.authenticationType === "api_key" ? auth.apiKeyId : undefined;
+    const accountMode =
+      auth?.authenticationType === "api_key" ? auth.accountMode : undefined;
+    const allowedModels =
+      auth?.authenticationType === "api_key" ? auth.allowedModels : undefined;
+    const defaultRoutingStrategy =
+      auth?.authenticationType === "api_key"
+        ? auth.defaultRoutingStrategy
+        : undefined;
 
     const clientId =
       tenantId ??
@@ -161,10 +181,41 @@ export class ChatController {
         ? res.locals.requestId
         : undefined;
 
+    const resolvedProvider = parsed.data.provider ?? "auto";
+    const resolvedModel =
+      parsed.data.model ?? (resolvedProvider === "auto" ? "auto" : "default");
+    const resolvedMaxTokens = parsed.data.maxTokens ?? parsed.data.max_tokens;
+    const resolvedMessages = parsed.data.system
+      ? [
+          { role: "system" as const, content: parsed.data.system },
+          ...parsed.data.messages,
+        ]
+      : parsed.data.messages;
+
     const result = await this.chatService.createCompletion({
-      ...parsed.data,
+      provider: resolvedProvider,
+      model: resolvedModel,
+      messages: resolvedMessages,
+      ...(parsed.data.temperature !== undefined
+        ? { temperature: parsed.data.temperature }
+        : {}),
+      ...(resolvedMaxTokens !== undefined ? { maxTokens: resolvedMaxTokens } : {}),
+      ...(parsed.data.routingStrategy !== undefined
+        ? { routingStrategy: parsed.data.routingStrategy }
+        : {}),
+      ...(parsed.data.routing !== undefined
+        ? { routing: parsed.data.routing }
+        : {}),
+      ...(parsed.data.stream !== undefined
+        ? { stream: parsed.data.stream }
+        : {}),
+      ...(defaultRoutingStrategy !== undefined
+        ? { defaultRoutingStrategy }
+        : {}),
       ...(tenantId ? { tenantId } : {}),
       ...(apiKeyId ? { apiKeyId } : {}),
+      ...(accountMode !== undefined ? { accountMode } : {}),
+      ...(allowedModels !== undefined ? { allowedModels } : {}),
       ...(clientId ? { clientId } : {}),
       ...(requestId ? { requestId } : {}),
       ...(cacheBypass ? { cache: { bypass: true } } : {}),

@@ -58,7 +58,9 @@ export function RegisterPage() {
         user: data.user,
         tenant: data.tenant,
       });
-      navigate("/overview", { replace: true });
+      navigate(data.tenant?.accountMode ? "/api-keys" : "/select-mode", {
+        replace: true,
+      });
     } catch (err) {
       if (err instanceof ApiClientError) {
         setServerError(err.message);

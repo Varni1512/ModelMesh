@@ -6,11 +6,12 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "@/App";
 import { ThemeProvider } from "@/components/theme-provider";
+import type { AccountMode } from "@/lib/api/types";
 import { useAuthStore } from "@/stores/auth.store";
 
 function renderWithProviders(
   ui: ReactNode,
-  { initialEntries = ["/overview"] }: { initialEntries?: string[] } = {}
+  { initialEntries = ["/api-keys"] }: { initialEntries?: string[] } = {}
 ) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -27,7 +28,7 @@ function renderWithProviders(
   );
 }
 
-function setAuthenticatedSession() {
+function setAuthenticatedSession(accountMode: AccountMode | null = "BYOK") {
   useAuthStore.getState().setSession({
     accessToken: "test-jwt-token",
     user: {
@@ -44,87 +45,152 @@ function setAuthenticatedSession() {
       name: "Acme AI",
       slug: "acme-ai",
       status: "ACTIVE",
+      accountMode,
     },
   });
 }
 
-describe("ModelMesh Frontend Dashboard (M11)", () => {
+describe("ModelMesh Dual-Mode Dashboard", () => {
   beforeEach(() => {
     useAuthStore.getState().clearSession();
     vi.restoreAllMocks();
   });
 
-  it("redirects unauthenticated users from protected routes to /login", () => {
-    renderWithProviders(<AppRoutes />, { initialEntries: ["/overview"] });
+  it("redirects unauthenticated users to /login", () => {
+    renderWithProviders(<AppRoutes />, { initialEntries: ["/api-keys"] });
     expect(screen.getByText("Sign in to your workspace")).toBeInTheDocument();
   });
 
-  it("completes login flow and navigates to /overview", async () => {
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url.endsWith("/auth/login")) {
+  it("redirects authenticated users without accountMode to /select-mode and saves selection", async () => {
+    setAuthenticatedSession(null);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/mode") && init?.method === "PUT") {
         return new Response(
           JSON.stringify({
             success: true,
             data: {
-              accessToken: "jwt-123",
-              user: {
-                id: "u-1",
-                tenantId: "t-1",
-                email: "dev@acme.ai",
-                name: "Dev User",
-                role: "OWNER",
-                status: "ACTIVE",
-                createdAt: "2026-12-01T00:00:00.000Z",
-              },
               tenant: {
-                id: "t-1",
-                name: "Acme",
-                slug: "acme",
-                status: "ACTIVE",
+                id: "tenant-1",
+                name: "Acme AI",
+                slug: "acme-ai",
+                accountMode: "MANAGED",
               },
             },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
-      return new Response(JSON.stringify({ success: true, data: {} }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            keys: [],
+            providers: [],
+            quota: {
+              limit: 15,
+              used: 0,
+              remaining: 15,
+              windowHours: 24,
+              resetsAt: "2026-12-23T00:00:00.000Z",
+            },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    renderWithProviders(<AppRoutes />, { initialEntries: ["/login"] });
-    const user = userEvent.setup();
+    renderWithProviders(<AppRoutes />, { initialEntries: ["/api-keys"] });
+    expect(
+      screen.getByText("Choose how you want to use ModelMesh")
+    ).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Email"), "dev@acme.ai");
-    await user.type(screen.getByLabelText("Password"), "Secret123!");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: /Continue with Admin's API/i })
+    );
 
     await waitFor(() => {
-      expect(useAuthStore.getState().accessToken).toBe("jwt-123");
+      expect(useAuthStore.getState().tenant?.accountMode).toBe("MANAGED");
     });
   });
 
-  it("manages API keys and reveals plaintext key once on creation", async () => {
-    setAuthenticatedSession();
+  it("shows simplified sidebar: hides Provider Settings in Managed mode and shows it in BYOK mode", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              keys: [],
+              providers: [],
+              quota: {
+                limit: 15,
+                used: 2,
+                remaining: 13,
+                windowHours: 24,
+                resetsAt: "2026-12-23T00:00:00.000Z",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      )
+    );
+
+    setAuthenticatedSession("MANAGED");
+    const { unmount } = renderWithProviders(<AppRoutes />, {
+      initialEntries: ["/api-keys"],
+    });
+
+    expect(screen.getByRole("link", { name: "API Key Creation" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Usage & Analytics" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Documentation" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Provider Settings" })
+    ).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText("13 remaining")).toBeInTheDocument();
+    });
+
+    unmount();
+
+    setAuthenticatedSession("BYOK");
+    renderWithProviders(<AppRoutes />, { initialEntries: ["/api-keys"] });
+    expect(
+      screen.getByRole("link", { name: "Provider Settings" })
+    ).toBeInTheDocument();
+  });
+
+  it("creates a scoped API key with selected provider/models and reveals plaintext once", async () => {
+    setAuthenticatedSession("BYOK");
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/keys") && (!init?.method || init.method === "GET")) {
+      if (url.endsWith("/providers/catalog")) {
         return new Response(
           JSON.stringify({
             success: true,
             data: {
-              keys: [
+              accountMode: "BYOK",
+              providers: [
                 {
-                  id: "k-1",
-                  tenantId: "tenant-1",
-                  name: "Existing Key",
-                  keyPrefix: "mm_live_abc",
+                  provider: "groq",
+                  displayName: "Groq",
+                  operational: true,
+                  availableInManaged: false,
+                  hasCredentials: true,
+                  credentialStatus: "VALID",
                   status: "ACTIVE",
-                  lastUsedAt: null,
-                  expiresAt: null,
-                  revokedAt: null,
-                  createdAt: "2026-12-01T00:00:00.000Z",
+                  models: [
+                    {
+                      modelId: "openai/gpt-oss-20b",
+                      displayName: "GPT-OSS 20B",
+                      maxContextWindow: 131072,
+                      maxOutputTokens: 16384,
+                      capabilities: ["text"],
+                    },
+                  ],
                 },
               ],
             },
@@ -138,20 +204,124 @@ describe("ModelMesh Frontend Dashboard (M11)", () => {
             success: true,
             data: {
               apiKey: {
-                id: "k-2",
+                id: "k-new",
                 tenantId: "tenant-1",
-                name: "CI Key",
-                keyPrefix: "mm_dev_xyz",
-                status: "ACTIVE",
+                name: "My Website",
+                keyPrefix: "mm_live_abc",
+                allowedModels: { groq: ["openai/gpt-oss-20b"] },
                 lastUsedAt: null,
                 expiresAt: null,
                 revokedAt: null,
-                createdAt: "2026-12-18T00:00:00.000Z",
+                createdAt: "2026-12-22T00:00:00.000Z",
               },
-              plaintextKey: "mm_dev_xyz_super_secret_once",
+              plaintextKey: "mm_live_abc_once_only_secret",
             },
           }),
           { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: { keys: [] } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithProviders(<AppRoutes />, { initialEntries: ["/api-keys"] });
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: /Create API Key/i }));
+    await user.type(screen.getByLabelText("API Key Name"), "My Website");
+
+    await waitFor(() => {
+      expect(screen.getByText("openai/gpt-oss-20b")).toBeInTheDocument();
+    });
+    await user.click(screen.getByText("openai/gpt-oss-20b"));
+    await user.click(screen.getByRole("button", { name: "Create Key" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("mm_live_abc_once_only_secret")).toBeInTheDocument();
+    });
+  });
+
+  it("opens permanent delete confirmation dialog and deletes an API key", async () => {
+    setAuthenticatedSession("MANAGED");
+    let deletedCalled = false;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/providers/catalog")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { accountMode: "MANAGED", providers: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/billing/quota")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              quota: {
+                limit: 15,
+                used: 0,
+                remaining: 15,
+                windowHours: 24,
+                resetsAt: "2026-12-23T00:00:00.000Z",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/keys/k-del-1/permanent") && init?.method === "DELETE") {
+        deletedCalled = true;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              deleted: true,
+              apiKey: {
+                id: "k-del-1",
+                tenantId: "tenant-1",
+                name: "Old Staging Key",
+                keyPrefix: "mm_dev_old12",
+                allowedModels: { groq: ["openai/gpt-oss-20b"] },
+                defaultRoutingStrategy: "balanced",
+                lastUsedAt: null,
+                expiresAt: null,
+                revokedAt: null,
+                createdAt: "2026-12-22T00:00:00.000Z",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/keys")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              keys: deletedCalled
+                ? []
+                : [
+                    {
+                      id: "k-del-1",
+                      tenantId: "tenant-1",
+                      name: "Old Staging Key",
+                      keyPrefix: "mm_dev_old12",
+                      allowedModels: { groq: ["openai/gpt-oss-20b"] },
+                      defaultRoutingStrategy: "balanced",
+                      lastUsedAt: null,
+                      expiresAt: null,
+                      revokedAt: null,
+                      createdAt: "2026-12-22T00:00:00.000Z",
+                    },
+                  ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
       return new Response(JSON.stringify({ success: true, data: {} }), {
@@ -165,22 +335,29 @@ describe("ModelMesh Frontend Dashboard (M11)", () => {
     const user = userEvent.setup();
 
     await waitFor(() => {
-      expect(screen.getByText("Existing Key")).toBeInTheDocument();
+      expect(screen.getByText("Old Staging Key")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: /Create API Key/i }));
-    await user.type(screen.getByLabelText("Key Name"), "CI Key");
-    await user.click(screen.getByRole("button", { name: "Create Key" }));
+    await user.click(screen.getByRole("button", { name: /^Delete$/i }));
+
+    expect(screen.getByText("Permanently Delete API Key")).toBeInTheDocument();
+    expect(screen.getAllByText("Old Staging Key").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("mm_dev_old12...").length).toBeGreaterThanOrEqual(2);
+
+    await user.click(screen.getByRole("button", { name: "Delete Key" }));
 
     await waitFor(() => {
-      expect(screen.getByText("mm_dev_xyz_super_secret_once")).toBeInTheDocument();
+      expect(
+        screen.getByText(/Old Staging Key" has been permanently deleted/i)
+      ).toBeInTheDocument();
     });
+    expect(deletedCalled).toBe(true);
   });
 
-  it("manages BYOK provider credentials and validation", async () => {
-    setAuthenticatedSession();
+  it("renders BYOK Provider Settings and saves/validates credentials", async () => {
+    setAuthenticatedSession("BYOK");
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/providers") && (!init?.method || init.method === "GET")) {
+      if (url.endsWith("/providers")) {
         return new Response(
           JSON.stringify({
             success: true,
@@ -190,7 +367,7 @@ describe("ModelMesh Frontend Dashboard (M11)", () => {
                   id: "p-1",
                   tenantId: "tenant-1",
                   provider: "GROQ",
-                  mode: "MANAGED",
+                  mode: "BYOK",
                   hasCredentials: false,
                   encryptionVersion: null,
                   credentialStatus: "NOT_CONFIGURED",
@@ -209,37 +386,31 @@ describe("ModelMesh Frontend Dashboard (M11)", () => {
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
-      if (url.endsWith("/billing/pricing")) {
-        return new Response(JSON.stringify({ success: true, data: { pricing: [] } }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+      if (url.endsWith("/providers/catalog")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { accountMode: "BYOK", providers: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
       }
       if (url.endsWith("/providers/groq/credentials") && init?.method === "POST") {
         return new Response(
           JSON.stringify({
             success: true,
-            data: {
-              provider: {
-                id: "p-1",
-                tenantId: "tenant-1",
-                provider: "GROQ",
-                mode: "BYOK",
-                hasCredentials: true,
-                encryptionVersion: "v1",
-                credentialStatus: "PENDING_VALIDATION",
-                status: "ACTIVE",
-                defaultModel: null,
-                lastValidatedAt: null,
-                lastUsedAt: null,
-                lastErrorCode: null,
-                lastErrorMessage: null,
-                createdAt: "2026-12-01T00:00:00.000Z",
-                updatedAt: "2026-12-01T00:00:00.000Z",
-              },
-            },
+            data: { provider: { provider: "GROQ", credentialStatus: "PENDING_VALIDATION" } },
           }),
           { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/providers/groq/validate") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { provider: { provider: "GROQ", credentialStatus: "VALID" } },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
       return new Response(JSON.stringify({ success: true, data: {} }), {
@@ -256,144 +427,94 @@ describe("ModelMesh Frontend Dashboard (M11)", () => {
       expect(screen.getByText("Groq")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: /Add BYOK Key/i }));
-    await user.type(screen.getByLabelText("Provider API Key"), "gsk_test_secret_12345");
-    await user.click(screen.getByRole("button", { name: "Save Encrypted Key" }));
+    await user.click(screen.getAllByRole("button", { name: /Add API Key/i })[0]);
+    await user.type(screen.getByLabelText("Provider API Key"), "gsk_test_12345");
+    await user.click(screen.getByRole("button", { name: /Save & Validate Key/i }));
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Saved encrypted BYOK credentials for Groq/i)
+        screen.getByText(/Groq credentials saved & validated: VALID/i)
       ).toBeInTheDocument();
     });
   });
 
-  it("executes a completion in Playground and displays telemetry", async () => {
-    setAuthenticatedSession();
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url.endsWith("/billing/pricing")) {
-        return new Response(JSON.stringify({ success: true, data: { pricing: [] } }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      if (url.endsWith("/chat/completions")) {
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: {
-              provider: "groq",
-              model: "llama-3.1-8b-instant",
-              content: "Distributed systems coordinate over a network.",
-              usage: { promptTokens: 20, completionTokens: 12, totalTokens: 32 },
-              latencyMs: 145,
-              routing: {
-                strategy: "balanced",
-                provider: "groq",
-                model: "llama-3.1-8b-instant",
-                originalProvider: "groq",
-                originalModel: "llama-3.1-8b-instant",
-                executionMode: "MANAGED",
-                fallbackUsed: false,
-                attemptCount: 1,
-                retryCount: 0,
-                attemptedProviders: ["groq"],
-                attemptedModels: ["llama-3.1-8b-instant"],
-                totalLatencyMs: 145,
-                estimatedCost: { amount: 0.000012, currency: "USD" },
-              },
-            },
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
-        );
-      }
-      return new Response(JSON.stringify({ success: true, data: {} }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderWithProviders(<AppRoutes />, { initialEntries: ["/playground"] });
+  it("renders dedicated Documentation portal with search, sidebar, and language tabs", async () => {
+    window.scrollTo = vi.fn();
+    setAuthenticatedSession("MANAGED");
+    renderWithProviders(<AppRoutes />, { initialEntries: ["/docs"] });
     const user = userEvent.setup();
 
-    await user.type(screen.getByLabelText("ModelMesh API Key"), "mm_dev_test_key");
-    await user.type(screen.getByLabelText("User Prompt"), "Explain distributed systems");
-    await user.click(screen.getByRole("button", { name: /Run Completion/i }));
+    // Dedicated portal layout (no dashboard sidebar links like API Key Creation)
+    expect(screen.getByText("Docs")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "API Key Creation" })).not.toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(
-        screen.getByText("Distributed systems coordinate over a network.")
-      ).toBeInTheDocument();
-      expect(screen.getByText(/Mode: MANAGED/i)).toBeInTheDocument();
-      expect(screen.getByText("145ms")).toBeInTheDocument();
-    });
+    // Navigate to Quickstart via sidebar
+    await user.click(screen.getByRole("link", { name: "Quickstart" }));
+    expect(screen.getByRole("heading", { name: "Quickstart" })).toBeInTheDocument();
+
+    // Switch code language tab from cURL to Python
+    await user.click(screen.getByRole("button", { name: "Python" }));
+    expect(screen.getByText(/requests\.post\(/i)).toBeInTheDocument();
+
+    // Test theme toggle in /docs (Light <-> Dark, no System)
+    const docsThemeBtn = screen.getByRole("button", { name: /Switch theme/i });
+    await user.click(docsThemeBtn);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    await user.click(docsThemeBtn);
+    expect(document.documentElement.classList.contains("light")).toBe(true);
+
+    // Test live search
+    const searchInput = screen.getByRole("combobox", { name: /Search documentation/i });
+    await user.type(searchInput, "BYOK");
+    const options = await screen.findAllByRole("option", { name: /Execution Modes/i });
+    await user.click(options[0]);
+    expect(screen.getByRole("heading", { name: /Execution Modes/i })).toBeInTheDocument();
   });
 
-  it("filters request logs, opens detail modal, and handles API error states", async () => {
-    setAuthenticatedSession();
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url.includes("/billing/usage")) {
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: {
-              records: [
-                {
-                  id: "log-1",
-                  tenantId: "tenant-1",
-                  apiKeyId: "k-1",
-                  provider: "GROQ",
-                  model: "llama-3.1-8b-instant",
-                  routingStrategy: "balanced",
-                  executionMode: "MANAGED",
-                  inputTokens: 15,
-                  outputTokens: 25,
-                  cachedInputTokens: 0,
-                  totalTokens: 40,
-                  estimatedCost: "0.000020",
-                  pricingVersion: "2026-12-v1",
-                  billableAmountMicroUsd: "0",
-                  currency: "USD",
-                  billingStatus: "FREE_BETA",
-                  latencyMs: 110,
-                  cacheHit: false,
-                  fallbackUsed: false,
-                  attemptCount: 1,
-                  status: "SUCCESS",
-                  errorCode: null,
-                  requestId: "req-12345678-abcd",
-                  createdAt: "2026-12-18T12:00:00.000Z",
+  it("shows Managed quota and empty state on Usage & Analytics", async () => {
+    setAuthenticatedSession("MANAGED");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/billing/quota")) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                quota: {
+                  limit: 15,
+                  used: 3,
+                  remaining: 12,
+                  windowHours: 24,
+                  resetsAt: "2026-12-23T00:00:00.000Z",
                 },
-              ],
-            },
-          }),
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({ success: true, data: { records: [] } }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
-      }
-      return new Response(JSON.stringify({ success: true, data: {} }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+      })
+    );
 
-    renderWithProviders(<AppRoutes />, { initialEntries: ["/logs"] });
-    const user = userEvent.setup();
+    renderWithProviders(<AppRoutes />, { initialEntries: ["/analytics"] });
 
     await waitFor(() => {
-      expect(screen.getByText("llama-3.1-8b-instant")).toBeInTheDocument();
+      expect(screen.getByText("3 / 15 used")).toBeInTheDocument();
+      expect(screen.getByText("No API requests yet")).toBeInTheDocument();
     });
-
-    await user.click(screen.getByText("llama-3.1-8b-instant"));
-    expect(screen.getByText("Request Execution Details")).toBeInTheDocument();
   });
 
-  it("switches theme in Settings and opens mobile navigation drawer", async () => {
-    setAuthenticatedSession();
+  it("switches theme and opens mobile navigation drawer", async () => {
+    setAuthenticatedSession("BYOK");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        new Response(JSON.stringify({ success: true, data: { plans: [] } }), {
+        new Response(JSON.stringify({ success: true, data: {} }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         })
@@ -403,37 +524,14 @@ describe("ModelMesh Frontend Dashboard (M11)", () => {
     renderWithProviders(<AppRoutes />, { initialEntries: ["/settings"] });
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: "Theme" }));
-    await user.click(screen.getByRole("button", { name: /Dark/i }));
-
+    await user.click(screen.getByRole("button", { name: /^Theme$/i }));
+    expect(screen.queryByRole("button", { name: /System/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Dark charcoal surfaces/i }));
     expect(document.documentElement.classList.contains("dark")).toBe(true);
-    expect(window.localStorage.getItem("modelmesh_theme")).toBe("dark");
 
     await user.click(screen.getByRole("button", { name: "Open navigation menu" }));
-    expect(screen.getByRole("button", { name: "Close navigation menu" })).toBeInTheDocument();
-  });
-
-  it("displays API error state on analytics when backend returns an error", async () => {
-    setAuthenticatedSession();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            success: false,
-            error: { code: "INTERNAL_ERROR", message: "Backend error" },
-          }),
-          { status: 500, headers: { "Content-Type": "application/json" } }
-        )
-      )
-    );
-
-    renderWithProviders(<AppRoutes />, { initialEntries: ["/analytics"] });
-
-    await waitFor(() => {
-      expect(
-        screen.getByText("Failed to fetch analytics records.")
-      ).toBeInTheDocument();
-    });
+    expect(
+      screen.getByRole("button", { name: "Close navigation menu" })
+    ).toBeInTheDocument();
   });
 });

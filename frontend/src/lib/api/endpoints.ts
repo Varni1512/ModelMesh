@@ -1,5 +1,7 @@
 import { API_BASE_URL, apiFetch } from "@/lib/api-client";
 import type {
+  AccountMode,
+  ApiKeyAllowedModels,
   ApiKeyDto,
   AuthResponseData,
   ChatCompletionRequestDto,
@@ -8,10 +10,13 @@ import type {
   FreeBetaSubscriptionDto,
   FreeBetaWalletDto,
   HealthResponse,
+  ManagedQuotaDto,
   PlanDto,
   PricingDto,
+  ProviderCatalogDto,
   ProviderConfigDto,
   ProviderType,
+  TenantDto,
   UsageRecordDto,
   UsageSummaryDto,
   UserDto,
@@ -44,7 +49,13 @@ export const authApi = {
       skipAuthRefresh: true,
     }),
 
-  me: () => apiFetch<{ user: UserDto }>("/auth/me"),
+  me: () => apiFetch<{ user: UserDto; tenant?: TenantDto | null }>("/auth/me"),
+
+  setMode: (mode: AccountMode) =>
+    apiFetch<{ tenant: TenantDto }>("/auth/mode", {
+      method: "PUT",
+      body: JSON.stringify({ mode }),
+    }),
 };
 
 export const keysApi = {
@@ -53,10 +64,25 @@ export const keysApi = {
   create: (payload: {
     name: string;
     environment?: "live" | "dev";
+    allowedModels?: ApiKeyAllowedModels;
+    defaultRoutingStrategy?: import("./types").RoutingStrategyType;
     expiresAt?: string | null;
   }) =>
     apiFetch<CreateApiKeyResponse>("/keys", {
       method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  update: (
+    id: string,
+    payload: {
+      name?: string;
+      allowedModels?: ApiKeyAllowedModels;
+      defaultRoutingStrategy?: import("./types").RoutingStrategyType;
+    }
+  ) =>
+    apiFetch<{ apiKey: ApiKeyDto }>(`/keys/${id}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
 
@@ -75,9 +101,16 @@ export const keysApi = {
     apiFetch<{ apiKey: ApiKeyDto }>(`/keys/${id}`, {
       method: "DELETE",
     }),
+
+  deletePermanently: (id: string) =>
+    apiFetch<{ deleted: boolean; apiKey: ApiKeyDto }>(`/keys/${id}/permanent`, {
+      method: "DELETE",
+    }),
 };
 
 export const providersApi = {
+  getCatalog: () => apiFetch<ProviderCatalogDto>("/providers/catalog"),
+
   list: () => apiFetch<{ providers: ProviderConfigDto[] }>("/providers"),
 
   setCredentials: (
@@ -161,6 +194,8 @@ export const billingApi = {
   },
 
   getSummary: () => apiFetch<{ summary: UsageSummaryDto | null }>("/billing/summary"),
+
+  getQuota: () => apiFetch<{ quota: ManagedQuotaDto }>("/billing/quota"),
 };
 
 export const chatApi = {

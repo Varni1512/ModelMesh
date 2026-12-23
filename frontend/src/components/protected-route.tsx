@@ -43,13 +43,24 @@ export function AuthInitializer({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-export function ProtectedRoute({ children }: { children: ReactNode }) {
+export function ProtectedRoute({
+  children,
+  requireMode = true,
+}: {
+  children: ReactNode;
+  requireMode?: boolean;
+}) {
   const accessToken = useAuthStore((s) => s.accessToken);
   const user = useAuthStore((s) => s.user);
+  const tenant = useAuthStore((s) => s.tenant);
   const location = useLocation();
 
   if (!accessToken || !user) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+
+  if (requireMode && !tenant?.accountMode && location.pathname !== "/select-mode") {
+    return <Navigate to="/select-mode" replace />;
   }
 
   return <>{children}</>;
@@ -58,9 +69,15 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 export function PublicOnlyRoute({ children }: { children: ReactNode }) {
   const accessToken = useAuthStore((s) => s.accessToken);
   const user = useAuthStore((s) => s.user);
+  const tenant = useAuthStore((s) => s.tenant);
 
   if (accessToken && user) {
-    return <Navigate to="/overview" replace />;
+    return (
+      <Navigate
+        to={tenant?.accountMode ? "/api-keys" : "/select-mode"}
+        replace
+      />
+    );
   }
 
   return <>{children}</>;

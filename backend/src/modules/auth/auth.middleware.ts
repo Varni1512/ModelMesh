@@ -3,7 +3,7 @@ import type { UserRole } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 import { ForbiddenError, UnauthorizedError } from "../../utils/errors.js";
 import type { ApiKeyRepository } from "../api-key/api-key.repository.js";
-import { hashApiKey } from "../api-key/api-key.service.js";
+import { hashApiKey, normalizeRoutingStrategy } from "../api-key/api-key.service.js";
 import type { TenantRepository } from "../tenant/tenant.repository.js";
 import type { UserRepository } from "../user/user.repository.js";
 import {
@@ -96,6 +96,15 @@ export function createApiKeyAuthMiddleware(
         apiKeyId: record.id,
         keyPrefix: record.keyPrefix,
         tenantStatus: record.tenant.status,
+        ...(record.tenant.accountMode !== undefined
+          ? { accountMode: record.tenant.accountMode }
+          : {}),
+        ...(record.allowedModels !== undefined
+          ? { allowedModels: record.allowedModels as AuthenticatedGatewayContext["allowedModels"] }
+          : {}),
+        defaultRoutingStrategy: normalizeRoutingStrategy(
+          record.defaultRoutingStrategy
+        ),
       };
 
       res.locals.auth = authContext;

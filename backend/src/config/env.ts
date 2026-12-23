@@ -269,6 +269,14 @@ export const env = {
   billing: {
     mode: "FREE_BETA" as const,
     monetizationEnabled: false,
+    managedDailySuccessQuota: parsePositiveInt(
+      process.env.MANAGED_DAILY_SUCCESS_QUOTA,
+      15
+    ),
+    managedQuotaWindowHours: parsePositiveInt(
+      process.env.MANAGED_QUOTA_WINDOW_HOURS,
+      24
+    ),
     dailyManagedRequestCap: parseNonNegativeInt(
       process.env.FREE_BETA_DAILY_MANAGED_CAP,
       1000

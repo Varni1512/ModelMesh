@@ -1,4 +1,4 @@
-import type { PrismaClient, TenantStatus } from "@prisma/client";
+import type { PrismaClient, ProviderMode, TenantStatus } from "@prisma/client";
 import { ConflictError, DatabaseUnavailableError } from "../../utils/errors.js";
 import type { DatabaseService } from "../database/database.service.js";
 import type { CreateTenantInput, TenantRecord } from "./tenant.types.js";
@@ -31,6 +31,7 @@ export class TenantRepository {
           name: input.name,
           slug: input.slug,
           status: input.status ?? "ACTIVE",
+          accountMode: input.accountMode ?? null,
         },
       });
     } catch (error) {
@@ -61,6 +62,17 @@ export class TenantRepository {
     return client.tenant.update({
       where: { id },
       data: { status },
+    });
+  }
+
+  public async updateAccountMode(
+    id: string,
+    accountMode: ProviderMode
+  ): Promise<TenantRecord> {
+    const client = this.requireClient();
+    return client.tenant.update({
+      where: { id },
+      data: { accountMode },
     });
   }
 }

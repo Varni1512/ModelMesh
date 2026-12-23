@@ -4,15 +4,35 @@ import { UnauthorizedError, ValidationError } from "../../utils/errors.js";
 import type { AuthenticatedDashboardContext } from "../auth/auth.types.js";
 import type { ApiKeyService } from "./api-key.service.js";
 
+import {
+  allowedModelsSchema,
+  apiKeyRoutingStrategySchema,
+} from "./api-key.service.js";
+
 const createKeyBodySchema = z.object({
   name: z.string().trim().min(1, "API key name is required.").max(120),
   environment: z.enum(["live", "dev"]).optional(),
+  allowedModels: allowedModelsSchema.nullable().optional(),
+  defaultRoutingStrategy: apiKeyRoutingStrategySchema.optional().default("balanced"),
   expiresAt: z.string().datetime().nullable().optional(),
 });
 
-const updateKeyBodySchema = z.object({
-  name: z.string().trim().min(1, "API key name is required.").max(120),
-});
+const updateKeyBodySchema = z
+  .object({
+    name: z.string().trim().min(1, "API key name is required.").max(120).optional(),
+    allowedModels: allowedModelsSchema.optional(),
+    defaultRoutingStrategy: apiKeyRoutingStrategySchema.optional(),
+  })
+  .refine(
+    (d) =>
+      d.name !== undefined ||
+      d.allowedModels !== undefined ||
+      d.defaultRoutingStrategy !== undefined,
+    {
+      message:
+        "Provide name, allowedModels, or defaultRoutingStrategy to update.",
+    }
+  );
 
 function requireDashboardAuth(res: Response): AuthenticatedDashboardContext {
   const auth = res.locals.auth as AuthenticatedDashboardContext | undefined;
@@ -42,6 +62,8 @@ export class ApiKeyController {
       tenantId: auth.tenantId,
       name: parsed.data.name,
       environment: parsed.data.environment,
+      allowedModels: parsed.data.allowedModels ?? null,
+      defaultRoutingStrategy: parsed.data.defaultRoutingStrategy,
       expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
     });
 
@@ -86,11 +108,11 @@ export class ApiKeyController {
       );
     }
 
-    const apiKey = await this.apiKeyService.updateKeyName(
-      id,
-      auth.tenantId,
-      parsed.data.name
-    );
+    const apiKey = await this.apiKeyService.updateKey(id, auth.tenantId, {
+      name: parsed.data.name,
+      allowedModels: parsed.data.allowedModels,
+      defaultRoutingStrategy: parsed.data.defaultRoutingStrategy,
+    });
 
     res.status(200).json({
       success: true,
@@ -117,6 +139,26 @@ export class ApiKeyController {
     res.status(200).json({
       success: true,
       data: { apiKey },
+    });
+  };
+
+  public deletePermanently = async (
+    req: Request,
+    res: Response
+  ): Promise<void> => {
+    const auth = requireDashboardAuth(res);
+    const id = String(req.params.id ?? "");
+    const apiKey = await this.apiKeyService.deleteKeyPermanently(
+      id,
+      auth.tenantId
+    );
+
+    res.status(200).json({
+      success: true,
+      data: {
+        deleted: true,
+        apiKey,
+      },
     });
   };
 }

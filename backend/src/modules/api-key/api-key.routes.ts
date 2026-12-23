@@ -21,6 +21,8 @@ export function createApiKeyRouter(options: ApiKeyRouterOptions): Router {
   router.get("/:id", requirePermission("keys:read"), options.apiKeyController.getById);
   router.patch("/:id", requirePermission("keys:write"), options.apiKeyController.updateName);
   router.post("/:id/rotate", requirePermission("keys:write"), options.apiKeyController.rotate);
+  router.post("/:id/revoke", requirePermission("keys:write"), options.apiKeyController.revoke);
+  router.delete("/:id/permanent", requirePermission("keys:write"), options.apiKeyController.deletePermanently);
   router.delete("/:id", requirePermission("keys:write"), options.apiKeyController.revoke);
 
   return router;

@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 import type { LLMProvider } from "../../services/providers/interfaces/llm-provider.interface.js";
 import type { ProviderRegistry } from "../../services/providers/provider-registry.js";
 import type { LatencyTracker } from "../../services/routing/latency-tracker.js";
+import type { ModelAvailabilityTracker } from "../../services/routing/model-availability.js";
 import type { ProviderHealthTracker } from "../../services/routing/provider-health.js";
 import type { RoutingDecision } from "../../services/routing/routing.types.js";
 import type {
@@ -18,7 +19,11 @@ import type { ProviderRateLimiter } from "../rate-limit/provider-rate-limiter.js
 import { classifyError } from "./error.classifier.js";
 import { createExecutionConfig } from "./execution.config.js";
 import { ConsoleExecutionLogger } from "./execution.logger.js";
-import type { ExecutionConfig, ExecutionLogger } from "./execution.types.js";
+import type {
+  ErrorCategory,
+  ExecutionConfig,
+  ExecutionLogger,
+} from "./execution.types.js";
 import { FallbackManager } from "./fallback.manager.js";
 import { evaluateRetry } from "./retry.policy.js";
 import {
@@ -35,7 +40,8 @@ export interface ResolvedProviderExecution {
 
 export type TenantProviderResolver = (
   providerId: ProviderId,
-  tenantId?: string
+  tenantId?: string,
+  accountMode?: "BYOK" | "MANAGED" | null
 ) => Promise<ResolvedProviderExecution>;
 
 export interface ExecutionOrchestratorDependencies {
@@ -44,6 +50,7 @@ export interface ExecutionOrchestratorDependencies {
   latencyTracker: LatencyTracker;
   providerRateLimiter?: ProviderRateLimiter;
   providerResolver?: TenantProviderResolver;
+  modelAvailabilityTracker?: ModelAvailabilityTracker;
   config?: ExecutionConfig;
   logger?: ExecutionLogger;
   sleepFn?: SleepFn;
@@ -67,6 +74,7 @@ export class ExecutionOrchestrator {
   private readonly latencyTracker: LatencyTracker;
   private readonly providerRateLimiter?: ProviderRateLimiter;
   private readonly providerResolver?: TenantProviderResolver;
+  private readonly modelAvailabilityTracker?: ModelAvailabilityTracker;
   private readonly config: ExecutionConfig;
   private readonly logger: ExecutionLogger;
   private readonly sleepFn: SleepFn;
@@ -79,6 +87,7 @@ export class ExecutionOrchestrator {
     this.latencyTracker = deps.latencyTracker;
     this.providerRateLimiter = deps.providerRateLimiter;
     this.providerResolver = deps.providerResolver;
+    this.modelAvailabilityTracker = deps.modelAvailabilityTracker;
     this.config = deps.config ?? createExecutionConfig();
     this.logger = deps.logger ?? new ConsoleExecutionLogger();
     this.sleepFn = deps.sleepFn ?? defaultSleep;
@@ -113,6 +122,7 @@ export class ExecutionOrchestrator {
     let attemptCount = 0;
     let retryCount = 0;
     let lastError: AppError | undefined;
+    let lastFailureCategory: ErrorCategory | undefined;
     const circuitBreaker = this.healthTracker.getCircuitBreaker();
 
     while (true) {
@@ -155,7 +165,8 @@ export class ExecutionOrchestrator {
         try {
           const resolved = await this.providerResolver(
             candidate.provider,
-            request.tenantId
+            request.tenantId,
+            request.accountMode
           );
           provider = resolved.adapter;
           executionMode = resolved.executionMode;
@@ -299,6 +310,19 @@ export class ExecutionOrchestrator {
             classified.countsTowardCircuitBreaker
           );
           lastError = classified.appError;
+          lastFailureCategory = classified.category;
+
+          if (
+            classified.category === "model_unavailable" &&
+            this.modelAvailabilityTracker
+          ) {
+            this.modelAvailabilityTracker.markUnavailable(
+              candidate.provider,
+              candidate.model,
+              undefined,
+              this.nowFn()
+            );
+          }
 
           this.logger.log({
             timestamp: new Date(this.nowFn()).toISOString(),
@@ -311,6 +335,9 @@ export class ExecutionOrchestrator {
           });
 
           if (!classified.retryable) {
+            if (classified.fallbackEligible) {
+              break;
+            }
             throw classified.appError;
           }
 
@@ -356,6 +383,14 @@ export class ExecutionOrchestrator {
     }
 
     if (lastError) {
+      if (!lastError.details) {
+        (lastError as { details?: Array<{ path: string; message: string }> }).details = [
+          {
+            path: "execution",
+            message: `Attempted providers=[${attemptedProviders.join(", ")}] models=[${attemptedModels.join(", ")}] fallbackAttempted=${attemptedModels.length > 1} category=${lastFailureCategory ?? "unknown"} requestId=${correlationId}`,
+          },
+        ];
+      }
       throw lastError;
     }
 
