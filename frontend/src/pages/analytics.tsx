@@ -51,6 +51,8 @@ export function UsageAnalyticsPage() {
   const [providerFilter, setProviderFilter] = useState<string>("ALL");
   const [modelFilter, setModelFilter] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [page, setPage] = useState<number>(1);
+  const pageSize = 15;
 
   const usageQuery = useQuery({
     queryKey: [
@@ -438,7 +440,9 @@ export function UsageAnalyticsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredRecords.slice(0, 20).map((r) => (
+                  {filteredRecords
+                    .slice((page - 1) * pageSize, page * pageSize)
+                    .map((r) => (
                     <TableRow key={r.id}>
                       <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                         {formatDateTime(r.createdAt)}
@@ -474,6 +478,37 @@ export function UsageAnalyticsPage() {
                   ))}
                 </TableBody>
               </Table>
+              {filteredRecords.length > pageSize && (
+                <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
+                  <span>
+                    Showing {(page - 1) * pageSize + 1}–
+                    {Math.min(page * pageSize, filteredRecords.length)} of{" "}
+                    {filteredRecords.length} requests
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={page <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    >
+                      Previous
+                    </Button>
+                    <span>
+                      Page {page} of{" "}
+                      {Math.max(1, Math.ceil(filteredRecords.length / pageSize))}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={page * pageSize >= filteredRecords.length}
+                      onClick={() => setPage((p) => p + 1)}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </>

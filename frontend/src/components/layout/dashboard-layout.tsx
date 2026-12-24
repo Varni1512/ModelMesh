@@ -11,6 +11,7 @@ import {
   Menu,
   Moon,
   Sun,
+  Terminal,
   User,
   X,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import { useAuthStore } from "@/stores/auth.store";
 
 const PAGE_TITLES: Record<string, string> = {
   "/api-keys": "API Key Creation",
+  "/playground": "Playground",
   "/analytics": "Usage & Analytics",
   "/docs": "Documentation",
   "/providers": "Provider Settings",
@@ -51,6 +53,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
     newTab?: boolean;
   }> = [
     { to: "/api-keys", label: "API Key Creation", icon: KeyRound },
+    { to: "/playground", label: "Playground", icon: Terminal },
     { to: "/analytics", label: "Usage & Analytics", icon: BarChart3 },
     { to: "/docs", label: "Documentation", icon: BookOpen, newTab: true },
     ...(accountMode === "BYOK"

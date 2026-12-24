@@ -24,7 +24,10 @@ import {
   ProviderServiceError,
   ProviderTimeoutError,
 } from "../../../utils/errors.js";
-import type { LLMProvider } from "../interfaces/llm-provider.interface.js";
+import type {
+  DiscoveredProviderModel,
+  LLMProvider,
+} from "../interfaces/llm-provider.interface.js";
 
 export interface GeminiModelLike {
   generateContent(
@@ -50,10 +53,12 @@ export interface GeminiClientLike {
 export class GeminiAdapter implements LLMProvider {
   public readonly providerId: ProviderId = "gemini";
   private readonly client: GeminiClientLike;
+  private readonly apiKey: string;
   private readonly defaultModel: string;
   private readonly timeoutMs: number;
 
   constructor(config: StandardProviderConfig, client?: GeminiClientLike) {
+    this.apiKey = config.apiKey;
     this.defaultModel = config.defaultModel;
     this.timeoutMs = config.timeoutMs;
     this.client = client ?? new GoogleGenerativeAI(config.apiKey);
@@ -61,6 +66,75 @@ export class GeminiAdapter implements LLMProvider {
 
   public getDefaultModel(): string {
     return this.defaultModel;
+  }
+
+  public async discoverModels(): Promise<DiscoveredProviderModel[]> {
+    if (!this.apiKey) {
+      return [];
+    }
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(this.apiKey)}`,
+      { signal: AbortSignal.timeout(Math.min(this.timeoutMs, 8000)) }
+    );
+    if (!resp.ok) {
+      if (resp.status === 401 || resp.status === 403) {
+        throw new ProviderAuthenticationError(this.providerId);
+      }
+      if (resp.status === 429) {
+        throw new ProviderRateLimitError(this.providerId);
+      }
+      throw new ProviderServiceError(this.providerId);
+    }
+
+    const data = (await resp.json()) as {
+      models?: Array<{
+        name?: string;
+        displayName?: string;
+        inputTokenLimit?: number;
+        outputTokenLimit?: number;
+        supportedGenerationMethods?: string[];
+      }>;
+    };
+    const now = new Date().toISOString();
+    const excludePattern = /(tts|image|embedding|aqa|imagen|veo)/i;
+    const models: DiscoveredProviderModel[] = [];
+
+    for (const item of data.models ?? []) {
+      const rawName = item.name?.replace(/^models\//, "").trim();
+      if (
+        !rawName ||
+        !rawName.includes("gemini") ||
+        excludePattern.test(rawName) ||
+        !(item.supportedGenerationMethods ?? []).includes("generateContent")
+      ) {
+        continue;
+      }
+
+      models.push({
+        providerId: this.providerId,
+        modelId: rawName,
+        displayName: item.displayName?.trim() || rawName,
+        capabilities: [
+          "text",
+          "streaming",
+          "structured_output",
+          "tool_calling",
+          "vision",
+        ],
+        inputModalities: ["text", "image"],
+        outputModalities: ["text"],
+        contextWindow: item.inputTokenLimit ?? 1_000_000,
+        maxOutputTokens: item.outputTokenLimit ?? 8_192,
+        supportsStreaming: true,
+        supportsToolCalling: true,
+        lifecycleStatus: "ACTIVE",
+        availabilityStatus: "AVAILABLE",
+        freeTierStatus: "NOT_CONFIRMED",
+        discoveredAt: now,
+      });
+    }
+
+    return models;
   }
 
   public async generateCompletion(

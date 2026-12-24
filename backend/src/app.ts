@@ -30,6 +30,7 @@ import { SubscriptionService } from "./modules/billing/subscription.service.js";
 import { CacheService } from "./modules/cache/cache.service.js";
 import { CredentialEncryptionService } from "./modules/crypto/credential-encryption.service.js";
 import { DatabaseService } from "./modules/database/database.service.js";
+import { ModelDiscoveryService } from "./modules/discovery/model-discovery.service.js";
 import { ProviderConfigController } from "./modules/provider-config/provider-config.controller.js";
 import { ProviderConfigRepository } from "./modules/provider-config/provider-config.repository.js";
 import { createProviderConfigRouter } from "./modules/provider-config/provider-config.routes.js";
@@ -53,6 +54,7 @@ import { UserRepository } from "./modules/user/user.repository.js";
 import { createChatRouter } from "./routes/chat.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import { ChatService } from "./services/chat.service.js";
+import { ProviderFactory } from "./services/providers/provider-factory.js";
 import { createDefaultProviderRegistry } from "./services/providers/provider-registry.js";
 
 export interface AppDependencies {
@@ -233,9 +235,20 @@ export function createApp(deps: AppDependencies = {}) {
   const planRepository = new PlanRepository(databaseService);
   const subscriptionService = new SubscriptionService(planRepository);
 
+  const providerRegistry = createDefaultProviderRegistry();
+  const providerFactory = new ProviderFactory();
+  const modelDiscoveryService = new ModelDiscoveryService({
+    databaseService,
+    redisManager,
+    providerRegistry,
+    providerFactory,
+    providerConfigService,
+  });
+  providerConfigService.setDiscoveryService(modelDiscoveryService);
+
   const chatService =
     deps.chatService ??
-    new ChatService(createDefaultProviderRegistry(), {
+    new ChatService(providerRegistry, {
       cacheService,
       providerRateLimiter,
       usageService,
@@ -243,6 +256,8 @@ export function createApp(deps: AppDependencies = {}) {
       tenantClientCache,
       pricingService,
       managedQuotaService,
+      modelDiscoveryService,
+      providerFactory,
       freeBetaCaps: {
         dailyManagedRequestCap: env.billing.dailyManagedRequestCap,
         monthlyManagedRequestCap: env.billing.monthlyManagedRequestCap,
@@ -254,7 +269,8 @@ export function createApp(deps: AppDependencies = {}) {
   const apiKeyController = new ApiKeyController(apiKeyService, tenantRepository);
   const providerConfigController = new ProviderConfigController(
     providerConfigService,
-    tenantRepository
+    tenantRepository,
+    modelDiscoveryService
   );
   const billingController = new BillingController(
     pricingService,

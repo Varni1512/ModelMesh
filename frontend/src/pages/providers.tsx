@@ -4,6 +4,7 @@ import {
   Cpu,
   Key,
   Power,
+  RefreshCw,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
@@ -25,7 +26,11 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiClientError } from "@/lib/api-client";
 import { providersApi } from "@/lib/api/endpoints";
-import type { ProviderConfigDto, ProviderType } from "@/lib/api/types";
+import type {
+  DiscoveredModelDto,
+  ProviderConfigDto,
+  ProviderType,
+} from "@/lib/api/types";
 import { formatDateTime } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth.store";
 
@@ -63,6 +68,58 @@ export function ProvidersPage() {
   const catalogQuery = useQuery({
     queryKey: ["providers", "catalog"],
     queryFn: providersApi.getCatalog,
+  });
+
+  const discoveredQuery = useQuery({
+    queryKey: ["providers", "discovered"],
+    queryFn: providersApi.getDiscovered,
+  });
+
+  const refreshDiscoveryMutation = useMutation({
+    mutationFn: (provider: "groq" | "gemini" | "openai" | "anthropic") =>
+      providersApi.refreshDiscovery(provider),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ["providers", "discovered"] });
+      void queryClient.invalidateQueries({ queryKey: ["providers", "catalog"] });
+      setFeedback({
+        type: "success",
+        message: `Refreshed ${res.provider} model discovery (${res.models.length} models synced).`,
+      });
+    },
+    onError: (err) => {
+      setFeedback({
+        type: "destructive",
+        message:
+          err instanceof ApiClientError
+            ? err.message
+            : "Failed to refresh model discovery.",
+      });
+    },
+  });
+
+  const toggleModelDisabledMutation = useMutation({
+    mutationFn: ({
+      provider,
+      modelId,
+      disabled,
+    }: {
+      provider: "groq" | "gemini" | "openai" | "anthropic";
+      modelId: string;
+      disabled: boolean;
+    }) => providersApi.updateDiscoveredModel(provider, modelId, { disabled }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["providers", "discovered"] });
+      void queryClient.invalidateQueries({ queryKey: ["providers", "catalog"] });
+    },
+    onError: (err) => {
+      setFeedback({
+        type: "destructive",
+        message:
+          err instanceof ApiClientError
+            ? err.message
+            : "Failed to update model state.",
+      });
+    },
   });
 
   const setCredsMutation = useMutation({
@@ -419,6 +476,189 @@ export function ProvidersPage() {
           })}
         </div>
       )}
+
+      {/* Dynamic Model Discovery & Eligibility */}
+      <Card>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Cpu className="h-4 w-4 text-primary" />
+              Discovered Models &amp; Eligibility
+            </CardTitle>
+            <CardDescription>
+              Live models discovered for your {accountMode === "BYOK" ? "BYOK credentials" : "Managed account"}. Automatic routing selects the highest-ranked eligible model.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(accountMode === "BYOK"
+              ? (["groq", "gemini", "openai", "anthropic"] as const)
+              : (["groq", "gemini"] as const)
+            ).map((prov) => (
+              <Button
+                key={prov}
+                size="sm"
+                variant="outline"
+                disabled={refreshDiscoveryMutation.isPending}
+                onClick={() => refreshDiscoveryMutation.mutate(prov)}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    refreshDiscoveryMutation.isPending ? "animate-spin" : ""
+                  }`}
+                />
+                Refresh {prov}
+              </Button>
+            ))}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {discoveredQuery.data?.syncStates &&
+            discoveredQuery.data.syncStates.length > 0 && (
+              <div className="flex flex-wrap gap-2 text-xs">
+                {discoveredQuery.data.syncStates.map((s) => (
+                  <div
+                    key={s.provider}
+                    className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1"
+                  >
+                    <span className="font-medium uppercase">{s.provider}</span>
+                    <Badge
+                      variant={
+                        s.freshnessStatus === "FRESH"
+                          ? "success"
+                          : s.freshnessStatus === "FAILED"
+                            ? "destructive"
+                            : "warning"
+                      }
+                    >
+                      {s.freshnessStatus}
+                    </Badge>
+                    <span className="text-muted-foreground">
+                      {s.modelCount} models
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+          {discoveredQuery.isLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : !discoveredQuery.data?.models.length ? (
+            <p className="text-sm text-muted-foreground">
+              No discovered models yet. Click a Refresh button above to query available models from configured providers.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-muted-foreground">
+                    <th className="py-2 pr-3 font-medium">Model</th>
+                    <th className="py-2 pr-3 font-medium">Provider</th>
+                    <th className="py-2 pr-3 font-medium">Availability</th>
+                    <th className="py-2 pr-3 font-medium">Free Tier</th>
+                    <th className="py-2 pr-3 font-medium">Capabilities</th>
+                    <th className="py-2 pr-3 font-medium">Last Checked</th>
+                    <th className="py-2 pr-3 font-medium">Eligible</th>
+                    {canWrite && accountMode === "BYOK" && (
+                      <th className="py-2 text-right font-medium">Action</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {discoveredQuery.data.models.map((m: DiscoveredModelDto) => (
+                    <tr key={`${m.provider}:${m.modelId}`}>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-medium text-foreground">
+                          {m.displayName || m.modelId}
+                        </div>
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          {m.modelId} · {m.contextWindow.toLocaleString()} ctx
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3 uppercase font-medium">
+                        {m.provider}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <Badge
+                          variant={
+                            m.availabilityStatus === "AVAILABLE"
+                              ? "success"
+                              : m.availabilityStatus === "RATE_LIMITED"
+                                ? "warning"
+                                : m.availabilityStatus === "UNKNOWN"
+                                  ? "secondary"
+                                  : "destructive"
+                          }
+                        >
+                          {m.availabilityStatus}
+                        </Badge>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <Badge
+                          variant={
+                            m.freeTierStatus === "CONFIRMED"
+                              ? "success"
+                              : m.freeTierStatus === "UNKNOWN"
+                                ? "secondary"
+                                : "outline"
+                          }
+                        >
+                          {m.freeTierStatus}
+                        </Badge>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <div className="flex flex-wrap gap-1">
+                          {m.capabilities.map((cap) => (
+                            <span
+                              key={cap}
+                              className="rounded bg-muted px-1.5 py-0.5 text-[10px]"
+                            >
+                              {cap}
+                            </span>
+                          ))}
+                          {m.supportsToolCalling && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                              tools
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3 text-muted-foreground">
+                        {formatDateTime(m.discoveredAt)}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <Badge variant={m.eligible ? "success" : "secondary"}>
+                          {m.eligible ? "Eligible" : m.disabled ? "Disabled" : "Excluded"}
+                        </Badge>
+                      </td>
+                      {canWrite && accountMode === "BYOK" && (
+                        <td className="py-2.5 text-right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={toggleModelDisabledMutation.isPending}
+                            onClick={() =>
+                              toggleModelDisabledMutation.mutate({
+                                provider: m.provider,
+                                modelId: m.modelId,
+                                disabled: !m.disabled,
+                              })
+                            }
+                          >
+                            {m.disabled ? "Enable" : "Disable"}
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Set / Rotate BYOK Credentials Dialog */}
       <Dialog

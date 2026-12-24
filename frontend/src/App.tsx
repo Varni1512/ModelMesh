@@ -22,6 +22,9 @@ const DocsPage = lazy(() =>
 const ProvidersPage = lazy(() =>
   import("@/pages/providers").then((m) => ({ default: m.ProvidersPage }))
 );
+const PlaygroundPage = lazy(() =>
+  import("@/pages/playground").then((m) => ({ default: m.PlaygroundPage }))
+);
 const SelectModePage = lazy(() =>
   import("@/pages/select-mode").then((m) => ({ default: m.SelectModePage }))
 );
@@ -98,6 +101,16 @@ export function AppRoutes() {
           <ProtectedRoute>
             <DashboardLayout>
               <ProvidersPage />
+            </DashboardLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/playground"
+        element={
+          <ProtectedRoute>
+            <DashboardLayout>
+              <PlaygroundPage />
             </DashboardLayout>
           </ProtectedRoute>
         }

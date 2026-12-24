@@ -86,6 +86,49 @@ export interface ProviderCatalogDto {
   providers: CatalogProviderDto[];
 }
 
+export type ModelAvailabilityStatus =
+  | "AVAILABLE"
+  | "RATE_LIMITED"
+  | "QUOTA_EXHAUSTED"
+  | "UNAVAILABLE"
+  | "DEPRECATED"
+  | "UNKNOWN";
+
+export type FreeTierStatus = "CONFIRMED" | "NOT_CONFIRMED" | "PAID" | "UNKNOWN";
+
+export interface DiscoveredModelDto {
+  id?: string;
+  scopeKey: string;
+  provider: "groq" | "gemini" | "openai" | "anthropic";
+  modelId: string;
+  displayName: string;
+  capabilities: string[];
+  contextWindow: number;
+  maxOutputTokens: number;
+  supportsStreaming: boolean;
+  supportsToolCalling: boolean;
+  lifecycleStatus: string;
+  availabilityStatus: ModelAvailabilityStatus;
+  freeTierStatus: FreeTierStatus;
+  disabled: boolean;
+  preferenceScore: number;
+  eligible: boolean;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+  discoveredAt: string;
+  cooldownUntil: string | null;
+}
+
+export interface DiscoverySyncStateDto {
+  provider: "groq" | "gemini" | "openai" | "anthropic";
+  lastAttemptAt: string;
+  lastSuccessAt: string | null;
+  freshnessStatus: "FRESH" | "STALE" | "FAILED" | "UNSYNCED";
+  modelCount: number;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+}
+
 export interface ManagedQuotaDto {
   limit: number;
   used: number;
@@ -223,7 +266,7 @@ export interface HealthResponse {
 }
 
 export interface ChatCompletionRequestDto {
-  provider: string;
+  provider?: string;
   model?: string;
   routingStrategy?: RoutingStrategy;
   messages: Array<{

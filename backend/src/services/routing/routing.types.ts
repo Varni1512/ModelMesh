@@ -56,6 +56,7 @@ export interface RoutingRequest {
   maxTokens?: number;
   routingConfig: RoutingConfig;
   usableProviders?: readonly ProviderId[];
+  modelCatalogOverride?: import("./model.catalog.js").ModelCatalog;
 }
 
 export interface EstimatedCost {

@@ -7,6 +7,8 @@ import type {
   ChatCompletionRequestDto,
   ChatCompletionResponseDto,
   CreateApiKeyResponse,
+  DiscoveredModelDto,
+  DiscoverySyncStateDto,
   FreeBetaSubscriptionDto,
   FreeBetaWalletDto,
   HealthResponse,
@@ -166,6 +168,36 @@ export const providersApi = {
       `/providers/${provider.toLowerCase()}/credentials`,
       {
         method: "DELETE",
+      }
+    ),
+
+  getDiscovered: () =>
+    apiFetch<{
+      mode: AccountMode;
+      models: DiscoveredModelDto[];
+      syncStates: DiscoverySyncStateDto[];
+    }>("/providers/discovered"),
+
+  refreshDiscovery: (provider: "groq" | "gemini" | "openai" | "anthropic") =>
+    apiFetch<{
+      mode: AccountMode;
+      provider: string;
+      models: DiscoveredModelDto[];
+      syncStates: DiscoverySyncStateDto[];
+    }>(`/providers/${provider}/discover`, {
+      method: "POST",
+    }),
+
+  updateDiscoveredModel: (
+    provider: "groq" | "gemini" | "openai" | "anthropic",
+    modelId: string,
+    payload: { disabled?: boolean; preferenceScore?: number }
+  ) =>
+    apiFetch<{ updated: boolean }>(
+      `/providers/${provider}/models/${encodeURIComponent(modelId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
       }
     ),
 };

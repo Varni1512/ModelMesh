@@ -61,7 +61,11 @@ function summarizePermissions(allowed?: ApiKeyAllowedModels | null): string[] {
   if (!allowed) return [];
   return Object.entries(allowed)
     .filter(([, models]) => Array.isArray(models) && models.length > 0)
-    .map(([provider, models]) => `${provider}: ${models!.length} model(s)`);
+    .map(([provider, models]) =>
+      models!.includes("*")
+        ? `${provider}: Auto (All eligible)`
+        : `${provider}: ${models!.length} model(s)`
+    );
 }
 
 export function ApiKeysPage() {
@@ -333,48 +337,102 @@ export function ApiKeysPage() {
     }
 
     return (
-      <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
-        {operationalProviders.map((prov) => (
-          <div
-            key={prov.provider}
-            className="rounded-md border border-border bg-secondary/30 p-3 space-y-2"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold">{prov.displayName}</span>
-              <Badge variant="success">Operational</Badge>
-            </div>
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {prov.models.map((m) => {
-                const checked = (value[prov.provider] ?? []).includes(
-                  m.modelId
-                );
-                return (
-                  <label
-                    key={m.modelId}
-                    className="flex items-center gap-2 rounded border border-border bg-card px-2.5 py-1.5 text-xs cursor-pointer hover:bg-secondary/60"
-                  >
+      <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+        {operationalProviders.map((prov) => {
+          const currentModels = value[prov.provider] ?? [];
+          const isAutoProvider = currentModels.includes("*");
+          const isProviderSelected = currentModels.length > 0;
+
+          return (
+            <div
+              key={prov.provider}
+              className="rounded-md border border-border bg-secondary/30 p-3 space-y-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isProviderSelected}
+                    onChange={() => {
+                      const next: ApiKeyAllowedModels = { ...value };
+                      if (isProviderSelected) {
+                        delete next[prov.provider];
+                      } else {
+                        next[prov.provider] = ["*"];
+                      }
+                      onChange(next);
+                    }}
+                    className="accent-[var(--primary)]"
+                  />
+                  <span className="text-xs font-semibold">
+                    {prov.displayName}
+                  </span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  {isAutoProvider && (
+                    <Badge variant="secondary">Auto Model Selection</Badge>
+                  )}
+                  <Badge variant="success">Operational</Badge>
+                </div>
+              </div>
+
+              {isProviderSelected && (
+                <div className="space-y-2 pl-5">
+                  <label className="flex items-center gap-2 text-[11px] text-muted-foreground cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        toggleModelSelection(
-                          value,
-                          onChange,
-                          prov.provider,
-                          m.modelId
-                        )
-                      }
+                      checked={!isAutoProvider}
+                      onChange={() => {
+                        const next: ApiKeyAllowedModels = { ...value };
+                        if (isAutoProvider) {
+                          const firstModel = prov.models[0]?.modelId;
+                          next[prov.provider] = firstModel ? [firstModel] : [];
+                        } else {
+                          next[prov.provider] = ["*"];
+                        }
+                        onChange(next);
+                      }}
                       className="accent-[var(--primary)]"
                     />
-                    <span className="truncate font-mono text-[11px]">
-                      {m.modelId}
-                    </span>
+                    Advanced: Restrict to specific models ({prov.models.length}{" "}
+                    discovered)
                   </label>
-                );
-              })}
+
+                  {!isAutoProvider && (
+                    <div className="grid gap-1.5 sm:grid-cols-2">
+                      {prov.models.map((m) => {
+                        const checked = currentModels.includes(m.modelId);
+                        return (
+                          <label
+                            key={m.modelId}
+                            className="flex items-center gap-2 rounded border border-border bg-card px-2.5 py-1.5 text-xs cursor-pointer hover:bg-secondary/60"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                toggleModelSelection(
+                                  value,
+                                  onChange,
+                                  prov.provider,
+                                  m.modelId
+                                )
+                              }
+                              className="accent-[var(--primary)]"
+                            />
+                            <span className="truncate font-mono text-[11px]">
+                              {m.modelId}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     );
   };

@@ -8,6 +8,7 @@ import { isProviderConfigured } from "../../config/providers.js";
 import type { ProviderId } from "../../types/llm.types.js";
 import { NotFoundError, ValidationError } from "../../utils/errors.js";
 import type { CredentialEncryptionService } from "../crypto/credential-encryption.service.js";
+import type { ModelDiscoveryService } from "../discovery/model-discovery.service.js";
 import type { ProviderCredentialValidator } from "./provider-credential.validator.js";
 import type { ProviderConfigRepository } from "./provider-config.repository.js";
 import type {
@@ -116,6 +117,7 @@ export class ProviderConfigService {
   private readonly managedKeyResolver?: (
     providerId: ProviderId
   ) => { apiKey: string; defaultModel: string } | null;
+  private discoveryService?: ModelDiscoveryService;
 
   constructor(
     private readonly providerConfigRepository: ProviderConfigRepository,
@@ -125,6 +127,10 @@ export class ProviderConfigService {
     this.validator = options.validator;
     this.clientCache = options.clientCache;
     this.managedKeyResolver = options.managedKeyResolver;
+  }
+
+  public setDiscoveryService(service: ModelDiscoveryService): void {
+    this.discoveryService = service;
   }
 
   public async createConfig(
@@ -230,6 +236,11 @@ export class ProviderConfigService {
       provider,
       status: saved.credentialStatus,
     });
+    if (this.discoveryService) {
+      void this.discoveryService
+        .invalidateScope("BYOK", tenantId, fromPrismaProviderEnum(provider))
+        .catch(() => undefined);
+    }
 
     return toSafeProviderConfig(saved);
   }
@@ -292,6 +303,11 @@ export class ProviderConfigService {
       provider,
       status: updated.credentialStatus,
     });
+    if (this.discoveryService) {
+      void this.discoveryService
+        .invalidateScope("BYOK", tenantId, fromPrismaProviderEnum(provider))
+        .catch(() => undefined);
+    }
 
     return toSafeProviderConfig(updated);
   }
@@ -345,6 +361,16 @@ export class ProviderConfigService {
       provider,
       status: outcome.status,
     });
+    if (this.discoveryService && outcome.status === "VALID") {
+      void this.discoveryService
+        .refreshProvider({
+          mode: "BYOK",
+          tenantId,
+          provider: fromPrismaProviderEnum(provider),
+          force: true,
+        })
+        .catch(() => undefined);
+    }
 
     return toSafeProviderConfig(updated);
   }
@@ -430,6 +456,11 @@ export class ProviderConfigService {
       provider,
       status: updated.credentialStatus,
     });
+    if (this.discoveryService) {
+      void this.discoveryService
+        .invalidateScope("BYOK", tenantId, fromPrismaProviderEnum(provider))
+        .catch(() => undefined);
+    }
 
     return toSafeProviderConfig(updated);
   }

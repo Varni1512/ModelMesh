@@ -66,6 +66,7 @@ export class CacheService {
       accountMode: request.accountMode ?? "MANAGED",
       provider: request.provider,
       model: request.model ?? "default",
+      allowedModels: request.allowedModels ?? null,
       messages: request.messages.map((m) => ({
         role: m.role,
         content: m.content,

@@ -106,6 +106,22 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum ModelAvailabilityStatus {
+  AVAILABLE
+  RATE_LIMITED
+  QUOTA_EXHAUSTED
+  UNAVAILABLE
+  DEPRECATED
+  UNKNOWN
+}
+
+enum FreeTierStatus {
+  CONFIRMED
+  NOT_CONFIRMED
+  PAID
+  UNKNOWN
+}
+
 model Tenant {
   id          String        @id @default(uuid()) @db.Uuid
   name        String        @db.VarChar(120)
@@ -388,4 +404,53 @@ model RequestLog {
   @@index([requestId])
   @@index([createdAt])
   @@map("request_logs")
+}
+
+model DiscoveredModel {
+  id                    String                  @id @default(uuid()) @db.Uuid
+  scopeKey              String                  @db.VarChar(128)
+  tenantId              String?                 @db.Uuid
+  mode                  ProviderMode
+  provider              ProviderType
+  modelId               String                  @db.VarChar(128)
+  displayName           String                  @db.VarChar(160)
+  capabilities          Json
+  inputModalities       Json?
+  outputModalities      Json?
+  contextWindow         Int                     @default(32768)
+  maxOutputTokens       Int                     @default(4096)
+  supportsStreaming     Boolean                 @default(true)
+  supportsToolCalling   Boolean                 @default(false)
+  lifecycleStatus       String                  @default("ACTIVE") @db.VarChar(32)
+  availabilityStatus    ModelAvailabilityStatus @default(UNKNOWN)
+  freeTierStatus        FreeTierStatus          @default(UNKNOWN)
+  inputPricePerMillion  Float?
+  outputPricePerMillion Float?
+  disabled              Boolean                 @default(false)
+  preferenceScore       Int                     @default(0)
+  lastErrorCode         String?                 @db.VarChar(64)
+  lastErrorMessage      String?                 @db.VarChar(255)
+  discoveredAt          DateTime                @default(now()) @db.Timestamptz
+  cooldownUntil         DateTime?               @db.Timestamptz
+  updatedAt             DateTime                @updatedAt @db.Timestamptz
+
+  @@unique([scopeKey, provider, modelId])
+  @@index([scopeKey, provider])
+  @@index([tenantId, mode])
+  @@map("discovered_models")
+}
+
+model DiscoverySyncState {
+  id               String       @id @default(uuid()) @db.Uuid
+  scopeKey         String       @db.VarChar(128)
+  provider         ProviderType
+  lastAttemptAt    DateTime     @default(now()) @db.Timestamptz
+  lastSuccessAt    DateTime?    @db.Timestamptz
+  freshnessStatus  String       @default("FRESH") @db.VarChar(32)
+  modelCount       Int          @default(0)
+  lastErrorCode    String?      @db.VarChar(64)
+  lastErrorMessage String?      @db.VarChar(255)
+
+  @@unique([scopeKey, provider])
+  @@map("discovery_sync_states")
 }

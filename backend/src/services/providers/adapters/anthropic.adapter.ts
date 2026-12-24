@@ -27,13 +27,19 @@ import {
   ProviderServiceError,
   ProviderTimeoutError,
 } from "../../../utils/errors.js";
-import type { LLMProvider } from "../interfaces/llm-provider.interface.js";
+import type {
+  DiscoveredProviderModel,
+  LLMProvider,
+} from "../interfaces/llm-provider.interface.js";
 
 const DEFAULT_ANTHROPIC_MAX_TOKENS = 1024;
 
 export interface AnthropicClientLike {
   messages: {
     create: Anthropic["messages"]["create"];
+  };
+  models?: {
+    list: Anthropic["models"]["list"];
   };
 }
 
@@ -60,6 +66,80 @@ export class AnthropicAdapter implements LLMProvider {
 
   public getDefaultModel(): string {
     return this.defaultModel;
+  }
+
+  public async discoverModels(): Promise<DiscoveredProviderModel[]> {
+    const now = new Date().toISOString();
+    if (this.client.models?.list) {
+      try {
+        const response = await this.client.models.list();
+        const models: DiscoveredProviderModel[] = [];
+        for (const item of response.data ?? []) {
+          const id = item.id?.trim();
+          if (!id) continue;
+          models.push({
+            providerId: this.providerId,
+            modelId: id,
+            displayName: (item as { display_name?: string }).display_name || id,
+            capabilities: ["text", "streaming", "tool_calling", "vision"],
+            inputModalities: ["text", "image"],
+            outputModalities: ["text"],
+            contextWindow: 200_000,
+            maxOutputTokens: 8_192,
+            supportsStreaming: true,
+            supportsToolCalling: true,
+            lifecycleStatus: "ACTIVE",
+            availabilityStatus: "AVAILABLE",
+            freeTierStatus: "PAID",
+            discoveredAt: now,
+          });
+        }
+        if (models.length > 0) {
+          return models;
+        }
+      } catch (error) {
+        const mapped = this.mapProviderError(error);
+        if (mapped instanceof ProviderAuthenticationError) {
+          throw mapped;
+        }
+      }
+    }
+
+    // Fallback to maintained Anthropic catalog when models.list is unavailable
+    return [
+      {
+        providerId: this.providerId,
+        modelId: "claude-3-5-haiku-latest",
+        displayName: "Claude 3.5 Haiku (Anthropic)",
+        capabilities: ["text", "streaming", "tool_calling", "vision"],
+        inputModalities: ["text", "image"],
+        outputModalities: ["text"],
+        contextWindow: 200_000,
+        maxOutputTokens: 8_192,
+        supportsStreaming: true,
+        supportsToolCalling: true,
+        lifecycleStatus: "ACTIVE",
+        availabilityStatus: "UNKNOWN",
+        freeTierStatus: "PAID",
+        discoveredAt: now,
+      },
+      {
+        providerId: this.providerId,
+        modelId: "claude-3-5-sonnet-latest",
+        displayName: "Claude 3.5 Sonnet (Anthropic)",
+        capabilities: ["text", "streaming", "tool_calling", "vision"],
+        inputModalities: ["text", "image"],
+        outputModalities: ["text"],
+        contextWindow: 200_000,
+        maxOutputTokens: 8_192,
+        supportsStreaming: true,
+        supportsToolCalling: true,
+        lifecycleStatus: "ACTIVE",
+        availabilityStatus: "UNKNOWN",
+        freeTierStatus: "PAID",
+        discoveredAt: now,
+      },
+    ];
   }
 
   public async generateCompletion(

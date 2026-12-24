@@ -121,7 +121,8 @@ export class RoutingEngine implements RouterInterface {
       ? this.providerRegistry.get(providerId).getDefaultModel()
       : requestedModel;
 
-    let entry = this.modelCatalog.findModel(providerId, resolvedModelId);
+    const catalog = request.modelCatalogOverride ?? this.modelCatalog;
+    let entry = catalog.findModel(providerId, resolvedModelId);
 
     if (!entry) {
       if (!isDefaultAlias) {
@@ -183,7 +184,8 @@ export class RoutingEngine implements RouterInterface {
       throw new UnsupportedProviderError(requestedProvider);
     }
 
-    const allOperational = this.modelCatalog.listOperational();
+    const catalog = request.modelCatalogOverride ?? this.modelCatalog;
+    const allOperational = catalog.listOperational();
     const scopedModels = allOperational.filter((entry) => {
       const providerUsable = request.usableProviders
         ? request.usableProviders.includes(entry.providerId)

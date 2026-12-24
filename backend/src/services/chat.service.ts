@@ -12,6 +12,7 @@ import {
   ExecutionOrchestrator,
   type TenantProviderResolver,
 } from "../modules/execution/execution.orchestrator.js";
+import type { ModelDiscoveryService } from "../modules/discovery/model-discovery.service.js";
 import type { ExecutionLogger } from "../modules/execution/execution.types.js";
 import type { ProviderConfigService } from "../modules/provider-config/provider-config.service.js";
 import { TenantProviderClientCache } from "../modules/provider-config/tenant-provider-cache.js";
@@ -31,6 +32,9 @@ import {
   ClientRateLimitError,
   ForbiddenError,
   ProviderConfigurationError,
+  ProviderModelUnavailableError,
+  ProviderQuotaExceededError,
+  ProviderRateLimitError,
 } from "../utils/errors.js";
 import { ProviderFactory } from "./providers/provider-factory.js";
 import type { ProviderRegistry } from "./providers/provider-registry.js";
@@ -42,6 +46,10 @@ import {
   InMemoryModelAvailabilityTracker,
   type ModelAvailabilityTracker,
 } from "./routing/model-availability.js";
+import {
+  createDefaultModelCatalog,
+  ModelCatalog,
+} from "./routing/model.catalog.js";
 import {
   InMemoryProviderHealthTracker,
   type ProviderHealthTracker,
@@ -66,6 +74,7 @@ export interface ChatServiceOptions {
   tenantClientCache?: TenantProviderClientCache;
   pricingService?: PricingService;
   managedQuotaService?: ManagedQuotaService;
+  modelDiscoveryService?: ModelDiscoveryService;
   freeBetaCaps?: {
     dailyManagedRequestCap?: number;
     monthlyManagedRequestCap?: number;
@@ -90,6 +99,7 @@ export class ChatService {
   private readonly tenantClientCache: TenantProviderClientCache;
   private readonly pricingService?: PricingService;
   private readonly managedQuotaService?: ManagedQuotaService;
+  private readonly modelDiscoveryService?: ModelDiscoveryService;
   private readonly dailyManagedRequestCap: number;
   private readonly monthlyManagedRequestCap: number;
 
@@ -110,6 +120,7 @@ export class ChatService {
       options.tenantClientCache ?? new TenantProviderClientCache();
     this.pricingService = options.pricingService;
     this.managedQuotaService = options.managedQuotaService;
+    this.modelDiscoveryService = options.modelDiscoveryService;
     this.dailyManagedRequestCap =
       options.freeBetaCaps?.dailyManagedRequestCap ?? 0;
     this.monthlyManagedRequestCap =
@@ -229,11 +240,19 @@ export class ChatService {
           effectiveRequest.model !== "default" &&
           effectiveRequest.model !== "auto"
         ) {
-          if (!allowedForProvider.includes(effectiveRequest.model)) {
+          if (
+            !allowedForProvider.includes("*") &&
+            !allowedForProvider.includes(effectiveRequest.model)
+          ) {
             throw new ForbiddenError(
               `API key is not authorized for model '${effectiveRequest.model}' on provider '${effectiveRequest.provider}'.`
             );
           }
+        } else if (allowedForProvider.includes("*")) {
+          effectiveRequest = {
+            ...effectiveRequest,
+            model: "auto",
+          };
         } else if (effectiveRequest.model === "default" || !request.model) {
           effectiveRequest = {
             ...effectiveRequest,
@@ -297,7 +316,7 @@ export class ChatService {
     const strategy: RoutingStrategy =
       effectiveRequest.routingStrategy ??
       effectiveRequest.routing?.strategy ??
-      (effectiveRequest.provider === "auto"
+      (effectiveRequest.provider === "auto" || effectiveRequest.model === "auto"
         ? configuredDefaultStrategy
         : "explicit");
 
@@ -344,6 +363,58 @@ export class ChatService {
       }
     }
 
+    let modelCatalogOverride: ModelCatalog | undefined;
+    if (this.modelDiscoveryService) {
+      const discoveryMode =
+        effectiveRequest.accountMode === "BYOK" ? "BYOK" : "MANAGED";
+      const discoveryProviders = usableProviders ?? (["groq", "gemini", "openai", "anthropic"] as ProviderId[]).filter((p) => this.providerRegistry.isAvailable(p));
+      const { models: discovered } =
+        await this.modelDiscoveryService.getDiscoveredCatalog({
+          mode: discoveryMode,
+          tenantId: effectiveRequest.tenantId,
+          providers: discoveryProviders,
+          refreshIfStale: true,
+        });
+
+      if (discovered.length > 0) {
+        const dynamicCatalog = createDefaultModelCatalog();
+        const unavailableDiscovered = new Set<string>();
+        for (const dm of discovered) {
+          if (!dm.eligible) {
+            unavailableDiscovered.add(`${dm.provider}:${dm.modelId}`);
+            continue;
+          }
+          const existing = dynamicCatalog.findModel(dm.provider, dm.modelId);
+          dynamicCatalog.registerModel({
+            providerId: dm.provider,
+            modelId: dm.modelId,
+            displayName: dm.displayName,
+            inputPricePerMillionTokens:
+              dm.inputPricePerMillion ??
+              existing?.inputPricePerMillionTokens ??
+              0.2,
+            outputPricePerMillionTokens:
+              dm.outputPricePerMillion ??
+              existing?.outputPricePerMillionTokens ??
+              0.8,
+            maxContextWindow: dm.contextWindow,
+            maxOutputTokens: dm.maxOutputTokens,
+            capabilities: dm.capabilities,
+            operational: true,
+            initialLatencyEstimateMs:
+              existing?.initialLatencyEstimateMs ?? 500,
+          });
+        }
+        // Mark any static entries that were explicitly discovered as ineligible (disabled/deprecated/etc.) non-operational
+        for (const entry of dynamicCatalog.listAll()) {
+          if (unavailableDiscovered.has(`${entry.providerId}:${entry.modelId}`)) {
+            dynamicCatalog.registerModel({ ...entry, operational: false });
+          }
+        }
+        modelCatalogOverride = dynamicCatalog;
+      }
+    }
+
     const routingRequest = {
       provider: effectiveRequest.provider,
       model: effectiveRequest.model,
@@ -351,6 +422,7 @@ export class ChatService {
       maxTokens: effectiveRequest.maxTokens,
       routingConfig,
       ...(usableProviders ? { usableProviders } : {}),
+      ...(modelCatalogOverride ? { modelCatalogOverride } : {}),
     };
 
     let candidates = this.routingEngine.selectRankedCandidates
@@ -360,7 +432,10 @@ export class ChatService {
     if (permittedModels) {
       candidates = candidates.filter((c) => {
         const allowed = permittedModels?.[c.provider as keyof ApiKeyAllowedModels];
-        return Array.isArray(allowed) && allowed.includes(c.model);
+        return (
+          Array.isArray(allowed) &&
+          (allowed.includes("*") || allowed.includes(c.model))
+        );
       });
       if (candidates.length === 0) {
         throw new ForbiddenError(
@@ -456,6 +531,17 @@ export class ChatService {
       });
 
       const executionMode = response.routing?.executionMode ?? "MANAGED";
+      if (this.modelDiscoveryService) {
+        void this.modelDiscoveryService
+          .recordModelOutcome({
+            mode: executionMode,
+            tenantId: effectiveRequest.tenantId,
+            provider: response.provider,
+            modelId: response.model,
+            availabilityStatus: "AVAILABLE",
+          })
+          .catch(() => undefined);
+      }
       const billingStatus: BillingStatus =
         executionMode === "MANAGED" ? "FREE_BETA" : "NOT_APPLICABLE";
       let pricingVersion: string | null = null;
@@ -500,7 +586,7 @@ export class ChatService {
       });
 
       if (this.cacheService) {
-        await this.cacheService.set(request, response);
+        await this.cacheService.set(effectiveRequest, response);
         return {
           ...response,
           cache: {
@@ -527,6 +613,33 @@ export class ChatService {
       const primary = candidates[0];
       const errorCode =
         error instanceof AppError ? error.code : "INTERNAL_ERROR";
+
+      if (this.modelDiscoveryService) {
+        const failureMode =
+          effectiveRequest.accountMode === "BYOK" ? "BYOK" : "MANAGED";
+        const status =
+          error instanceof ProviderModelUnavailableError
+            ? "UNAVAILABLE"
+            : error instanceof ProviderQuotaExceededError
+            ? "QUOTA_EXHAUSTED"
+            : error instanceof ProviderRateLimitError
+            ? "RATE_LIMITED"
+            : undefined;
+        if (status) {
+          void this.modelDiscoveryService
+            .recordModelOutcome({
+              mode: failureMode,
+              tenantId: effectiveRequest.tenantId,
+              provider: primary.provider,
+              modelId: primary.model,
+              availabilityStatus: status,
+              errorCode,
+              errorMessage: error instanceof Error ? error.message : undefined,
+              cooldownMs: status === "RATE_LIMITED" ? 60_000 : undefined,
+            })
+            .catch(() => undefined);
+        }
+      }
 
       await this.persistUsage({
         request,

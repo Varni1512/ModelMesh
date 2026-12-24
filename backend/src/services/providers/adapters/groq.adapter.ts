@@ -22,13 +22,19 @@ import {
   ProviderServiceError,
   ProviderTimeoutError,
 } from "../../../utils/errors.js";
-import type { LLMProvider } from "../interfaces/llm-provider.interface.js";
+import type {
+  DiscoveredProviderModel,
+  LLMProvider,
+} from "../interfaces/llm-provider.interface.js";
 
 export interface GroqClientLike {
   chat: {
     completions: {
       create: Groq["chat"]["completions"]["create"];
     };
+  };
+  models?: {
+    list: Groq["models"]["list"];
   };
 }
 
@@ -55,6 +61,55 @@ export class GroqAdapter implements LLMProvider {
 
   public getDefaultModel(): string {
     return this.defaultModel;
+  }
+
+  public async discoverModels(): Promise<DiscoveredProviderModel[]> {
+    if (!this.client.models?.list) {
+      return [];
+    }
+    try {
+      const response = await this.client.models.list();
+      const now = new Date().toISOString();
+      const nonChatPattern = /(whisper|orpheus|prompt-guard|tts|safeguard)/i;
+      const models: DiscoveredProviderModel[] = [];
+
+      for (const item of response.data ?? []) {
+        const id = item.id?.trim();
+        if (!id || nonChatPattern.test(id)) {
+          continue;
+        }
+        const rawItem = item as unknown as {
+          active?: boolean;
+          context_window?: number;
+        };
+        const active = rawItem.active !== false;
+        const contextWindow =
+          typeof rawItem.context_window === "number"
+            ? rawItem.context_window
+            : 131_072;
+
+        models.push({
+          providerId: this.providerId,
+          modelId: id,
+          displayName: id,
+          capabilities: ["text", "streaming", "structured_output", "tool_calling"],
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          contextWindow,
+          maxOutputTokens: 16_384,
+          supportsStreaming: true,
+          supportsToolCalling: true,
+          lifecycleStatus: active ? "ACTIVE" : "DEPRECATED",
+          availabilityStatus: active ? "AVAILABLE" : "DEPRECATED",
+          freeTierStatus: "NOT_CONFIRMED",
+          discoveredAt: now,
+        });
+      }
+
+      return models;
+    } catch (error) {
+      throw this.mapProviderError(error);
+    }
   }
 
   public async generateCompletion(

@@ -25,13 +25,19 @@ import {
   ProviderServiceError,
   ProviderTimeoutError,
 } from "../../../utils/errors.js";
-import type { LLMProvider } from "../interfaces/llm-provider.interface.js";
+import type {
+  DiscoveredProviderModel,
+  LLMProvider,
+} from "../interfaces/llm-provider.interface.js";
 
 export interface OpenAIClientLike {
   chat: {
     completions: {
       create: OpenAI["chat"]["completions"]["create"];
     };
+  };
+  models?: {
+    list: OpenAI["models"]["list"];
   };
 }
 
@@ -58,6 +64,46 @@ export class OpenAIAdapter implements LLMProvider {
 
   public getDefaultModel(): string {
     return this.defaultModel;
+  }
+
+  public async discoverModels(): Promise<DiscoveredProviderModel[]> {
+    if (!this.client.models?.list) {
+      return [];
+    }
+    try {
+      const response = await this.client.models.list();
+      const now = new Date().toISOString();
+      const chatInclude = /^(gpt-|o1|o3|o4|chatgpt-)/i;
+      const chatExclude = /(instruct|realtime|audio|transcribe|tts|image|search|diarize)/i;
+      const models: DiscoveredProviderModel[] = [];
+
+      for (const item of response.data ?? []) {
+        const id = item.id?.trim();
+        if (!id || !chatInclude.test(id) || chatExclude.test(id)) {
+          continue;
+        }
+        models.push({
+          providerId: this.providerId,
+          modelId: id,
+          displayName: id,
+          capabilities: ["text", "streaming", "structured_output", "tool_calling"],
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          contextWindow: 128_000,
+          maxOutputTokens: 16_384,
+          supportsStreaming: true,
+          supportsToolCalling: true,
+          lifecycleStatus: "ACTIVE",
+          availabilityStatus: "AVAILABLE",
+          freeTierStatus: "PAID",
+          discoveredAt: now,
+        });
+      }
+
+      return models;
+    } catch (error) {
+      throw this.mapProviderError(error);
+    }
   }
 
   public async generateCompletion(
