@@ -2,7 +2,8 @@ import { useEffect, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { Skeleton } from "@/components/ui/skeleton";
 import { refreshAccessToken } from "@/lib/api-client";
-import { useAuthStore } from "@/stores/auth.store";
+import { authApi } from "@/lib/api/endpoints";
+import { isSessionExpired, useAuthStore } from "@/stores/auth.store";
 
 export function AuthInitializer({ children }: { children: ReactNode }) {
   const isInitialized = useAuthStore((s) => s.isInitialized);
@@ -10,6 +11,12 @@ export function AuthInitializer({ children }: { children: ReactNode }) {
   const setInitialized = useAuthStore((s) => s.setInitialized);
 
   useEffect(() => {
+    if (isSessionExpired()) {
+      void authApi.logout().catch(() => undefined);
+      useAuthStore.getState().clearSession();
+      return;
+    }
+
     if (isInitialized) return;
     if (accessToken) {
       setInitialized(true);
@@ -27,6 +34,17 @@ export function AuthInitializer({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [isInitialized, accessToken, setInitialized]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    const interval = window.setInterval(() => {
+      if (isSessionExpired()) {
+        void authApi.logout().catch(() => undefined);
+        useAuthStore.getState().clearSession();
+      }
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [accessToken]);
 
   if (!isInitialized) {
     return (

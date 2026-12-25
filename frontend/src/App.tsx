@@ -25,6 +25,9 @@ const ProvidersPage = lazy(() =>
 const PlaygroundPage = lazy(() =>
   import("@/pages/playground").then((m) => ({ default: m.PlaygroundPage }))
 );
+const LandingPage = lazy(() =>
+  import("@/pages/landing").then((m) => ({ default: m.LandingPage }))
+);
 const SelectModePage = lazy(() =>
   import("@/pages/select-mode").then((m) => ({ default: m.SelectModePage }))
 );
@@ -49,6 +52,7 @@ export function AppRoutes() {
       }
     >
       <Routes>
+      <Route path="/" element={<LandingPage />} />
       <Route
         path="/login"
         element={
@@ -115,7 +119,7 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route path="*" element={<Navigate to="/api-keys" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
   );
