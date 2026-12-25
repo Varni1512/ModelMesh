@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, Cpu, KeyRound, ShieldCheck, Zap } from "lucide-react";
+import { Cpu, KeyRound, ShieldCheck, Zap } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
@@ -44,20 +44,8 @@ export function SelectModePage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
-      <div className="w-full max-w-3xl space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Activity className="h-4 w-4" />
-            </div>
-            <span className="text-lg font-semibold tracking-tight text-foreground">
-              ModelMesh
-            </span>
-          </div>
-          <Badge variant="default">FREE BETA</Badge>
-        </div>
-
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-[2px]">
+      <div className="w-full max-w-3xl rounded-lg border-2 border-border bg-card p-6 shadow-[6px_6px_0px_0px_var(--shadow)] space-y-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">
             Choose how you want to use ModelMesh
@@ -140,7 +128,7 @@ export function SelectModePage() {
                 </li>
               </ul>
               <Button
-                variant="outline"
+                // variant="outline"
                 className="w-full"
                 disabled={loadingMode !== null}
                 onClick={() => void handleSelectMode("MANAGED")}

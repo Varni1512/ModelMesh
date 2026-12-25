@@ -1,5 +1,4 @@
 import {
-  Activity,
   ArrowLeftRight,
   BarChart3,
   BookOpen,
@@ -17,6 +16,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { BrandLogo } from "@/components/brand-logo";
 import { useTheme } from "@/components/theme-provider";
 import { Badge } from "@/components/ui/badge";
 import { authApi } from "@/lib/api/endpoints";
@@ -61,15 +61,10 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
       : []),
   ];
 
-  const handleLogout = async () => {
-    try {
-      await authApi.logout();
-    } catch {
-      // Clear local session regardless
-    } finally {
-      clearSession();
-      navigate("/login", { replace: true });
-    }
+  const handleLogout = () => {
+    void authApi.logout().catch(() => undefined);
+    clearSession();
+    navigate("/login", { replace: true });
   };
 
   const cycleTheme = () => {
@@ -80,15 +75,21 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
 
   const sidebarContent = (isMobile = false) => (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex h-14 items-center justify-between border-b-2 border-border px-4">
-        <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <Activity className="h-4 w-4" />
-          </div>
-          {(!collapsed || isMobile) && (
-            <span className="truncate text-sm font-semibold tracking-tight">
-              ModelMesh
-            </span>
+      <div
+        className={cn(
+          "flex h-16 items-center border-b-2 border-border",
+          collapsed && !isMobile ? "justify-between px-2" : "justify-between px-4"
+        )}
+      >
+        <div className="flex items-center overflow-hidden">
+          {collapsed && !isMobile ? (
+            <img
+              src="/icon.png"
+              alt="ModelMesh"
+              className="h-9 w-9 shrink-0 object-contain"
+            />
+          ) : (
+            <BrandLogo className="h-14 w-auto" />
           )}
         </div>
         {isMobile ? (
@@ -150,7 +151,6 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
               <span className="text-xs font-medium text-foreground">
                 {accountMode === "BYOK" ? "BYOK Mode" : "Admin Managed"}
               </span>
-              <Badge variant="default">FREE BETA</Badge>
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {accountMode === "BYOK"
@@ -169,7 +169,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
       <aside
         className={cn(
           "hidden shrink-0 border-r-2 border-border bg-sidebar transition-all duration-150 lg:block",
-          collapsed ? "w-16" : "w-60"
+          collapsed ? "w-[72px]" : "w-60"
         )}
       >
         <div className="sticky top-0 h-screen">{sidebarContent(false)}</div>
@@ -215,9 +215,6 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
                 {accountMode}
               </Badge>
             )}
-            <Badge variant="default" className="hidden md:inline-flex">
-              FREE BETA
-            </Badge>
 
             <button
               type="button"

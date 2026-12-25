@@ -57,7 +57,10 @@ export function AppRoutes() {
         path="/login"
         element={
           <PublicOnlyRoute>
-            <LoginPage />
+            <>
+              <LandingPage />
+              <LoginPage />
+            </>
           </PublicOnlyRoute>
         }
       />
@@ -65,7 +68,10 @@ export function AppRoutes() {
         path="/register"
         element={
           <PublicOnlyRoute>
-            <RegisterPage />
+            <>
+              <LandingPage />
+              <RegisterPage />
+            </>
           </PublicOnlyRoute>
         }
       />
@@ -73,7 +79,10 @@ export function AppRoutes() {
         path="/select-mode"
         element={
           <ProtectedRoute requireMode={false}>
-            <SelectModePage />
+            <>
+              <LandingPage />
+              <SelectModePage />
+            </>
           </ProtectedRoute>
         }
       />

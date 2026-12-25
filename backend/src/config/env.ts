@@ -199,9 +199,9 @@ export const env = {
       jwtAudience: process.env.JWT_AUDIENCE?.trim() || "modelmesh-api",
       argon2MemoryCost: parsePositiveInt(
         process.env.ARGON2_MEMORY_COST,
-        65536
+        19456
       ),
-      argon2TimeCost: parsePositiveInt(process.env.ARGON2_TIME_COST, 3),
+      argon2TimeCost: parsePositiveInt(process.env.ARGON2_TIME_COST, 2),
       loginRateLimitMax: parsePositiveInt(
         process.env.LOGIN_RATE_LIMIT_MAX,
         5

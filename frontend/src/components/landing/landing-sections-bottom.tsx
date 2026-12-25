@@ -1,7 +1,8 @@
 import { motion } from "framer-motion";
-import { Activity, ArrowRight, ChevronDown } from "lucide-react";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { BrandLogo } from "@/components/brand-logo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -111,7 +112,6 @@ export function LandingCtaAndFooter() {
           <Card className="bg-card">
             <CardContent className="flex flex-col items-start justify-between gap-6 p-6 sm:flex-row sm:items-center sm:p-8">
               <div className="space-y-2">
-                <Badge variant="default">FREE BETA</Badge>
                 <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
                   Ready to route AI traffic with confidence?
                 </h2>
@@ -141,10 +141,7 @@ export function LandingCtaAndFooter() {
       <footer className="border-t-2 border-border bg-card py-10">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 text-xs sm:grid-cols-2 sm:px-6 md:grid-cols-4">
           <div className="space-y-2">
-            <div className="flex items-center gap-2 font-bold text-foreground">
-              <Activity className="h-4 w-4 text-primary" />
-              <span>ModelMesh</span>
-            </div>
+            <BrandLogo className="h-14 w-auto" />
             <p className="leading-relaxed text-muted-foreground">
               Multi-provider LLM gateway with dynamic model discovery, automatic
               routing, and isolated BYOK &amp; Managed execution.

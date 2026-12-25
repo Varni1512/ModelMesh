@@ -1,11 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Activity } from "lucide-react";
+import { X } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { Alert } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -65,22 +64,17 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
-      <div className="w-full max-w-md space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Activity className="h-4 w-4" />
-            </div>
-            <span className="text-lg font-semibold tracking-tight text-foreground">
-              ModelMesh
-            </span>
-          </div>
-          <Badge variant="default">FREE BETA</Badge>
-        </div>
-
-        <Card>
-          <CardHeader>
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-[2px]">
+      <div className="w-full max-w-md">
+        <Card className="relative shadow-[6px_6px_0px_0px_var(--shadow)]">
+          <Link
+            to="/"
+            aria-label="Close"
+            className="absolute right-4 top-4 rounded-md border border-border bg-background p-1.5 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </Link>
+          <CardHeader className="pr-12">
             <CardTitle className="text-lg">Sign in to your workspace</CardTitle>
             <CardDescription>
               Access your multi-provider LLM gateway, API keys, and usage logs.

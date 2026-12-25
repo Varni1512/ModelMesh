@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, Menu, Moon, Sun, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { BrandLogo } from "@/components/brand-logo";
 import { useTheme } from "@/components/theme-provider";
 import { useAuthStore } from "@/stores/auth.store";
 import { DocSearch } from "./doc-search";
@@ -49,12 +50,7 @@ export function DocsLayout({
             </button>
 
             <Link to="/docs" className="flex items-center gap-2 font-bold">
-              <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary font-mono text-xs text-primary-foreground">
-                M
-              </span>
-              <span className="text-sm tracking-tight text-foreground">
-                ModelMesh
-              </span>
+              <BrandLogo className="h-16 w-auto" />
               <span className="hidden rounded border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline-flex">
                 Docs
               </span>
@@ -66,9 +62,6 @@ export function DocsLayout({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="hidden rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary md:inline-flex">
-              Free Beta
-            </span>
             <Link
               to="/docs/api-reference"
               className="hidden text-xs font-medium text-muted-foreground hover:text-primary sm:inline-block"

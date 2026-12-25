@@ -1,8 +1,8 @@
-import { Activity, ArrowRight, Menu, Moon, Sun, X } from "lucide-react";
+import { ArrowRight, Menu, Moon, Sun, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { BrandLogo } from "@/components/brand-logo";
 import { useTheme } from "@/components/theme-provider";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 export function LandingNavbar() {
@@ -12,14 +12,8 @@ export function LandingNavbar() {
   return (
     <header className="sticky top-0 z-40 border-b-2 border-border bg-card">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-        <Link to="/" className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md border border-border bg-primary text-primary-foreground shadow-[2px_2px_0px_0px_var(--shadow)]">
-            <Activity className="h-4 w-4" />
-          </div>
-          <span className="text-base font-bold tracking-tight">ModelMesh</span>
-          <Badge variant="default" className="hidden sm:inline-flex">
-            FREE BETA
-          </Badge>
+        <Link to="/" className="flex items-center">
+          <BrandLogo className="h-16 w-auto" />
         </Link>
 
         <nav
