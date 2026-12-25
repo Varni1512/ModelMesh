@@ -42,7 +42,8 @@ export const env = {
   port: parsedPort,
   nodeEnv: process.env.NODE_ENV || "development",
   groqApiKey: process.env.GROQ_API_KEY?.trim() || "",
-  groqDefaultModel: process.env.GROQ_DEFAULT_MODEL?.trim() || "",
+  groqDefaultModel:
+    process.env.GROQ_DEFAULT_MODEL?.trim() || "openai/gpt-oss-20b",
   openaiApiKey: process.env.OPENAI_API_KEY?.trim() || "",
   openaiDefaultModel:
     process.env.OPENAI_DEFAULT_MODEL?.trim() || "gpt-4o-mini",

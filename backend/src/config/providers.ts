@@ -16,7 +16,7 @@ export const REGISTERED_PROVIDERS: readonly ProviderId[] = [
 export function isProviderConfigured(providerId: ProviderId): boolean {
   switch (providerId) {
     case "groq":
-      return Boolean(env.groqApiKey && env.groqDefaultModel);
+      return Boolean(env.groqApiKey);
     case "openai":
       return Boolean(env.openaiApiKey);
     case "gemini":
