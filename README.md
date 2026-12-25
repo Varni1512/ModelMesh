@@ -30,29 +30,29 @@ ModelMesh is a full-stack, multi-tenant LLM gateway built with **Node.js, TypeSc
 
 ```mermaid
 flowchart TD
-    A[Client Applications] --> B[ModelMesh API Gateway]
+    A["Client Apps"] --> B["API Gateway"]
 
-    B --> C[API Key Auth & Rate Limiter]
-    C --> D[Cache & Routing Engine]
-    D --> E[Execution Orchestrator & Circuit Breaker]
+    B --> C["Auth & Rate Limit"]
+    C --> D["Cache & Router"]
+    D --> E["Fallback & Retry"]
 
-    E --> F[Provider Adapter Layer]
+    E --> F["Provider Layer"]
 
-    F --> G1[Groq]
-    F --> G2[Google Gemini]
-    F --> G3[OpenAI]
-    F --> G4[Anthropic]
+    F --> G1["Groq"]
+    F --> G2["Google Gemini"]
+    F --> G3["OpenAI"]
+    F --> G4["Anthropic"]
 
-    G1 --> H[Response Normalization & Telemetry]
+    G1 --> H["Usage & Response"]
     G2 --> H
     G3 --> H
     G4 --> H
 
-    H --> I[Client Response]
+    H --> I["Client Response"]
 
-    C <--> L[(Redis)]
+    C <--> L[("Redis")]
     D <--> L
-    D <--> M[(PostgreSQL)]
+    D <--> M[("PostgreSQL")]
     H --> M
 ```
 
